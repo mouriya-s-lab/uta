@@ -1,0 +1,13 @@
+[package]
+name = "uta-testkit"
+version = "0.0.0"
+description = "Fixture child processes and cross-crate real-process tests for the UTA runtime substrate."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
