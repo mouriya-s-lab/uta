@@ -1,0 +1,446 @@
+-- 组合子有向无环值树、观察与效应双类型宇宙单向边及五个静态折叠纯值代数；精度停在字段物理契约、无环境墙钟、跨宇宙单向门禁、值类型与效应集静态推导及定长窗口容量校验。
+-- REQ-1
+-- REQ-3
+-- REQ-5
+module combinator_algebra
+imports
+  from hpc_segment
+    types
+      ColType renamed ColType;
+      StreamSchema renamed StreamSchema
+    functions
+      isFlatCol : ColType -> bool renamed isFlatCol
+exports
+  types
+    struct Universe;
+    struct ValSort;
+    struct ExtEffect;
+    struct EffectTag;
+    struct FoldFailure;
+    struct FoldVerdict;
+    struct CompileEnv;
+    struct ReduceOp;
+    struct MathOp;
+    struct CmpOp;
+    struct FieldReadNode;
+    struct PooledWindowNode;
+    struct SeriesReduceNode;
+    struct BinMathNode;
+    struct CompareNode;
+    struct AmbientClockNode;
+    struct WhenEmitNode;
+    struct ChainOnDoneNode;
+    struct CombNode;
+    struct CombExpr;
+    struct ValidCombDag
+  functions
+    isAcyclicFrom : CombExpr * nat -> bool;
+    foldRequiredSlots : ValidCombDag * nat -> set of nat;
+    foldFieldsOk : ValidCombDag * nat * (map nat to StreamSchema) -> bool;
+    foldClockless : ValidCombDag * nat -> bool;
+    foldUniverseOk : ValidCombDag * nat -> bool;
+    foldSort : ValidCombDag * nat -> [ValSort];
+    foldDeclaredEffects : ValidCombDag * nat -> set of EffectTag;
+    foldPoolOk : ValidCombDag * nat * (map nat to nat1) -> bool;
+    runFiveFolds : CombExpr * nat * CompileEnv -> FoldVerdict;
+    runObsIndicatorFolds : CombExpr * nat * CompileEnv -> FoldVerdict;
+    law_obsUniverseHasZeroEffects : ReduceOp * MathOp * CmpOp +> bool;
+    law_ambientClockAlwaysRejected : nat * nat +> bool;
+    law_effToObsBackEdgeRejected : nat * nat * EffectTag +> bool;
+    law_timerChainDerivesExactEffects : EffectTag * EffectTag +> bool;
+    law_obsIndicatorRejectsEffects : nat * nat * EffectTag +> bool
+definitions
+types
+  -- REQ-1
+  Universe = <ObsUniv> | <EffUniv>;
+
+  -- REQ-1
+  ValSort = <NumSort> | <BoolSort> | <SeriesSort> | <ActionSort>;
+
+  -- REQ-1
+  -- REQ-5
+  ExtEffect ::
+    code : nat;
+
+  -- REQ-1
+  -- REQ-5
+  EffectTag =
+    <ExpireTimer>
+    | <ReadOnce>
+    | <ReturnToAgent>
+    | <WriteIntent>
+    | ExtEffect;
+
+  ReduceOp = <Mean> | <Ema> | <Max>;
+
+  MathOp = <Add> | <Sub> | <Mul>;
+
+  CmpOp = <Gt> | <Lt> | <Eq>;
+
+  -- REQ-1
+  -- REQ-3
+  FieldReadNode ::
+    inSlot      : nat
+    fieldId     : nat
+    expectedCol : ColType;
+
+  -- REQ-1
+  -- REQ-3
+  PooledWindowNode ::
+    inSlot     : nat
+    fieldId    : nat
+    windowRows : nat1;
+
+  -- REQ-3
+  SeriesReduceNode ::
+    reduceOp : ReduceOp
+    arg      : nat;
+
+  BinMathNode ::
+    mathOp : MathOp
+    left   : nat
+    right  : nat;
+
+  CompareNode ::
+    cmpOp : CmpOp
+    left  : nat
+    right : nat;
+
+  -- REQ-1
+  AmbientClockNode ::
+    marker : nat;
+
+  -- REQ-1
+  -- REQ-5
+  WhenEmitNode ::
+    guard     : nat
+    basisNode : nat
+    effTag    : EffectTag;
+
+  -- REQ-1
+  -- REQ-5
+  ChainOnDoneNode ::
+    prevAction : nat
+    nextTag    : EffectTag;
+
+  -- REQ-1
+  -- REQ-3
+  -- REQ-5
+  CombNode =
+    FieldReadNode
+    | PooledWindowNode
+    | SeriesReduceNode
+    | BinMathNode
+    | CompareNode
+    | AmbientClockNode
+    | WhenEmitNode
+    | ChainOnDoneNode;
+
+  CombExpr = map nat to CombNode;
+
+  -- REQ-1
+  ValidCombDag = CombExpr
+  inv g ==
+    g <> {|->} and
+    forall id in set dom g &
+      forall c in set nodeChildren(g(id)) &
+        c in set dom g and c < id;
+
+  -- REQ-1
+  -- REQ-3
+  CompileEnv ::
+    slotSchemas : map nat to StreamSchema
+    poolMaxRows : map nat to nat1;
+
+  FoldFailure =
+    <InvalidDag>
+    | <MissingField>
+    | <AmbientClockForbidden>
+    | <CrossUniverseViolation>
+    | <SortMismatch>
+    | <PoolPreconditionFailed>;
+
+  FoldVerdict = <FoldPassed> | FoldFailure;
+
+functions
+  nodeChildren : CombNode -> set of nat
+  nodeChildren(n) ==
+    cases n:
+      mk_FieldReadNode(-, -, -)    -> {},
+      mk_PooledWindowNode(-, -, -) -> {},
+      mk_SeriesReduceNode(-, a)    -> {a},
+      mk_BinMathNode(-, l, r)      -> {l, r},
+      mk_CompareNode(-, l, r)      -> {l, r},
+      mk_AmbientClockNode(-)       -> {},
+      mk_WhenEmitNode(gd, bs, -)   -> {gd, bs},
+      mk_ChainOnDoneNode(prev, -)  -> {prev}
+    end;
+
+  nodeIntrinsicUniverse : CombNode -> Universe
+  nodeIntrinsicUniverse(n) ==
+    cases n:
+      mk_WhenEmitNode(-, -, -) -> <EffUniv>,
+      mk_ChainOnDoneNode(-, -) -> <EffUniv>,
+      others                   -> <ObsUniv>
+    end;
+
+  -- REQ-1
+  isAcyclicFrom : CombExpr * nat -> bool
+  isAcyclicFrom(expr, root) ==
+    root in set dom expr and
+    expr <> {|->} and
+    (forall id in set dom expr &
+      forall c in set nodeChildren(expr(id)) &
+        c in set dom expr and c < id);
+
+  -- REQ-1
+  -- REQ-3
+  foldRequiredSlots : ValidCombDag * nat -> set of nat
+  foldRequiredSlots(g, id) ==
+    cases g(id):
+      mk_FieldReadNode(s, -, -)    -> {s},
+      mk_PooledWindowNode(s, -, -) -> {s},
+      mk_SeriesReduceNode(-, a)    -> foldRequiredSlots(g, a),
+      mk_BinMathNode(-, l, r)      -> foldRequiredSlots(g, l) union foldRequiredSlots(g, r),
+      mk_CompareNode(-, l, r)      -> foldRequiredSlots(g, l) union foldRequiredSlots(g, r),
+      mk_AmbientClockNode(-)       -> {},
+      mk_WhenEmitNode(gd, bs, -)   -> foldRequiredSlots(g, gd) union foldRequiredSlots(g, bs),
+      mk_ChainOnDoneNode(prev, -)  -> foldRequiredSlots(g, prev)
+    end
+  pre id in set dom g
+  measure id;
+
+  -- REQ-1
+  -- REQ-3
+  foldFieldsOk : ValidCombDag * nat * (map nat to StreamSchema) -> bool
+  foldFieldsOk(g, id, schemas) ==
+    cases g(id):
+      mk_FieldReadNode(s, f, col)  ->
+        s in set dom schemas and
+        f in set dom schemas(s) and
+        schemas(s)(f) = col and
+        isFlatCol(col),
+      mk_PooledWindowNode(s, f, -) ->
+        s in set dom schemas and
+        f in set dom schemas(s) and
+        isFlatCol(schemas(s)(f)),
+      mk_SeriesReduceNode(-, a)    -> foldFieldsOk(g, a, schemas),
+      mk_BinMathNode(-, l, r)      -> foldFieldsOk(g, l, schemas) and foldFieldsOk(g, r, schemas),
+      mk_CompareNode(-, l, r)      -> foldFieldsOk(g, l, schemas) and foldFieldsOk(g, r, schemas),
+      mk_AmbientClockNode(-)       -> true,
+      mk_WhenEmitNode(gd, bs, -)   -> foldFieldsOk(g, gd, schemas) and foldFieldsOk(g, bs, schemas),
+      mk_ChainOnDoneNode(prev, -)  -> foldFieldsOk(g, prev, schemas)
+    end
+  pre id in set dom g
+  measure id;
+
+  -- REQ-1
+  foldClockless : ValidCombDag * nat -> bool
+  foldClockless(g, id) ==
+    cases g(id):
+      mk_FieldReadNode(-, -, -)    -> true,
+      mk_PooledWindowNode(-, -, -) -> true,
+      mk_SeriesReduceNode(-, a)    -> foldClockless(g, a),
+      mk_BinMathNode(-, l, r)      -> foldClockless(g, l) and foldClockless(g, r),
+      mk_CompareNode(-, l, r)      -> foldClockless(g, l) and foldClockless(g, r),
+      mk_AmbientClockNode(-)       -> false,
+      mk_WhenEmitNode(gd, bs, -)   -> foldClockless(g, gd) and foldClockless(g, bs),
+      mk_ChainOnDoneNode(prev, -)  -> foldClockless(g, prev)
+    end
+  pre id in set dom g
+  measure id;
+
+  -- REQ-1
+  foldUniverseOk : ValidCombDag * nat -> bool
+  foldUniverseOk(g, id) ==
+    cases g(id):
+      mk_FieldReadNode(-, -, -)    -> true,
+      mk_PooledWindowNode(-, -, -) -> true,
+      mk_SeriesReduceNode(-, a)    ->
+        foldUniverseOk(g, a) and nodeIntrinsicUniverse(g(a)) = <ObsUniv>,
+      mk_BinMathNode(-, l, r)      ->
+        foldUniverseOk(g, l) and foldUniverseOk(g, r) and
+        nodeIntrinsicUniverse(g(l)) = <ObsUniv> and
+        nodeIntrinsicUniverse(g(r)) = <ObsUniv>,
+      mk_CompareNode(-, l, r)      ->
+        foldUniverseOk(g, l) and foldUniverseOk(g, r) and
+        nodeIntrinsicUniverse(g(l)) = <ObsUniv> and
+        nodeIntrinsicUniverse(g(r)) = <ObsUniv>,
+      mk_AmbientClockNode(-)       -> true,
+      mk_WhenEmitNode(gd, bs, -)   ->
+        foldUniverseOk(g, gd) and foldUniverseOk(g, bs) and
+        nodeIntrinsicUniverse(g(gd)) = <ObsUniv> and
+        nodeIntrinsicUniverse(g(bs)) = <ObsUniv>,
+      mk_ChainOnDoneNode(prev, -)  ->
+        foldUniverseOk(g, prev) and nodeIntrinsicUniverse(g(prev)) = <EffUniv>
+    end
+  pre id in set dom g
+  measure id;
+
+  -- REQ-1
+  foldSort : ValidCombDag * nat -> [ValSort]
+  foldSort(g, id) ==
+    cases g(id):
+      mk_FieldReadNode(-, -, -)    -> <NumSort>,
+      mk_PooledWindowNode(-, -, -) -> <SeriesSort>,
+      mk_SeriesReduceNode(-, a)    ->
+        if foldSort(g, a) = <SeriesSort> then <NumSort> else nil,
+      mk_BinMathNode(-, l, r)      ->
+        if foldSort(g, l) = <NumSort> and foldSort(g, r) = <NumSort> then <NumSort> else nil,
+      mk_CompareNode(-, l, r)      ->
+        if foldSort(g, l) = <NumSort> and foldSort(g, r) = <NumSort> then <BoolSort> else nil,
+      mk_AmbientClockNode(-)       -> <NumSort>,
+      mk_WhenEmitNode(gd, bs, -)   ->
+        if foldSort(g, gd) = <BoolSort> and
+           foldSort(g, bs) in set {<NumSort>, <BoolSort>, <SeriesSort>}
+        then <ActionSort>
+        else nil,
+      mk_ChainOnDoneNode(prev, -)  ->
+        if foldSort(g, prev) = <ActionSort> then <ActionSort> else nil
+    end
+  pre id in set dom g
+  measure id;
+
+  -- REQ-1
+  -- REQ-5
+  foldDeclaredEffects : ValidCombDag * nat -> set of EffectTag
+  foldDeclaredEffects(g, id) ==
+    cases g(id):
+      mk_FieldReadNode(-, -, -)    -> {},
+      mk_PooledWindowNode(-, -, -) -> {},
+      mk_SeriesReduceNode(-, a)    -> foldDeclaredEffects(g, a),
+      mk_BinMathNode(-, l, r)      -> foldDeclaredEffects(g, l) union foldDeclaredEffects(g, r),
+      mk_CompareNode(-, l, r)      -> foldDeclaredEffects(g, l) union foldDeclaredEffects(g, r),
+      mk_AmbientClockNode(-)       -> {},
+      mk_WhenEmitNode(gd, bs, tag) ->
+        foldDeclaredEffects(g, gd) union foldDeclaredEffects(g, bs) union {tag},
+      mk_ChainOnDoneNode(prev, nt) ->
+        foldDeclaredEffects(g, prev) union {nt}
+    end
+  pre id in set dom g
+  measure id;
+
+  -- REQ-1
+  -- REQ-3
+  foldPoolOk : ValidCombDag * nat * (map nat to nat1) -> bool
+  foldPoolOk(g, id, poolMaxRows) ==
+    cases g(id):
+      mk_FieldReadNode(-, -, -)    -> true,
+      mk_PooledWindowNode(s, -, w) ->
+        s in set dom poolMaxRows and w <= poolMaxRows(s),
+      mk_SeriesReduceNode(-, a)    -> foldPoolOk(g, a, poolMaxRows),
+      mk_BinMathNode(-, l, r)      -> foldPoolOk(g, l, poolMaxRows) and foldPoolOk(g, r, poolMaxRows),
+      mk_CompareNode(-, l, r)      -> foldPoolOk(g, l, poolMaxRows) and foldPoolOk(g, r, poolMaxRows),
+      mk_AmbientClockNode(-)       -> true,
+      mk_WhenEmitNode(gd, bs, -)   -> foldPoolOk(g, gd, poolMaxRows) and foldPoolOk(g, bs, poolMaxRows),
+      mk_ChainOnDoneNode(prev, -)  -> foldPoolOk(g, prev, poolMaxRows)
+    end
+  pre id in set dom g
+  measure id;
+
+  -- REQ-1
+  -- REQ-3
+  -- REQ-5
+  runFiveFolds : CombExpr * nat * CompileEnv -> FoldVerdict
+  runFiveFolds(expr, root, env) ==
+    if not isAcyclicFrom(expr, root)
+    then <InvalidDag>
+    elseif not foldFieldsOk(expr, root, env.slotSchemas)
+    then <MissingField>
+    elseif not foldClockless(expr, root)
+    then <AmbientClockForbidden>
+    elseif not foldUniverseOk(expr, root)
+    then <CrossUniverseViolation>
+    elseif foldSort(expr, root) = nil
+    then <SortMismatch>
+    elseif not foldPoolOk(expr, root, env.poolMaxRows)
+    then <PoolPreconditionFailed>
+    else <FoldPassed>;
+
+  -- REQ-1
+  -- REQ-3
+  runObsIndicatorFolds : CombExpr * nat * CompileEnv -> FoldVerdict
+  runObsIndicatorFolds(expr, root, env) ==
+    let v = runFiveFolds(expr, root, env) in
+      if v <> <FoldPassed>
+      then v
+      elseif foldDeclaredEffects(expr, root) <> {} or
+             nodeIntrinsicUniverse(expr(root)) <> <ObsUniv>
+      then <CrossUniverseViolation>
+      else <FoldPassed>;
+
+  -- REQ-1
+  -- REQ-3
+  law_obsUniverseHasZeroEffects : ReduceOp * MathOp * CmpOp +> bool
+  law_obsUniverseHasZeroEffects(rOp, mOp, cOp) ==
+    let g : ValidCombDag = {
+          0 |-> mk_FieldReadNode(0, 1, <F64>),
+          1 |-> mk_PooledWindowNode(0, 1, 4),
+          2 |-> mk_SeriesReduceNode(rOp, 1),
+          3 |-> mk_BinMathNode(mOp, 0, 2),
+          4 |-> mk_CompareNode(cOp, 3, 0)
+        },
+        env : CompileEnv = mk_CompileEnv({0 |-> {1 |-> <F64>}}, {0 |-> 4})
+    in forall id in set dom g &
+         foldUniverseOk(g, id) and
+         foldSort(g, id) in set {<NumSort>, <BoolSort>, <SeriesSort>} and
+         foldDeclaredEffects(g, id) = {} and
+         runObsIndicatorFolds(g, id, env) = <FoldPassed>
+  post RESULT;
+
+  -- REQ-1
+  law_ambientClockAlwaysRejected : nat * nat +> bool
+  law_ambientClockAlwaysRejected(slot, fid) ==
+    let expr : CombExpr = {
+          0 |-> mk_FieldReadNode(slot, fid, <F64>),
+          1 |-> mk_AmbientClockNode(0),
+          2 |-> mk_CompareNode(<Gt>, 0, 1)
+        },
+        env : CompileEnv = mk_CompileEnv({slot |-> {fid |-> <F64>}}, {|->})
+    in runFiveFolds(expr, 2, env) = <AmbientClockForbidden>
+  post RESULT;
+
+  -- REQ-1
+  law_effToObsBackEdgeRejected : nat * nat * EffectTag +> bool
+  law_effToObsBackEdgeRejected(slot, fid, tag) ==
+    let expr : CombExpr = {
+          0 |-> mk_FieldReadNode(slot, fid, <F64>),
+          1 |-> mk_CompareNode(<Eq>, 0, 0),
+          2 |-> mk_WhenEmitNode(1, 0, tag),
+          3 |-> mk_CompareNode(<Gt>, 2, 0)
+        },
+        env : CompileEnv = mk_CompileEnv({slot |-> {fid |-> <F64>}}, {|->})
+    in runFiveFolds(expr, 3, env) = <CrossUniverseViolation>
+  post RESULT;
+
+  -- REQ-1
+  -- REQ-5
+  law_timerChainDerivesExactEffects : EffectTag * EffectTag +> bool
+  law_timerChainDerivesExactEffects(t1, t2) ==
+    let g : ValidCombDag = {
+          0 |-> mk_FieldReadNode(0, 1, <F64>),
+          1 |-> mk_CompareNode(<Gt>, 0, 0),
+          2 |-> mk_WhenEmitNode(1, 0, t1),
+          3 |-> mk_ChainOnDoneNode(2, t2)
+        },
+        env : CompileEnv = mk_CompileEnv({0 |-> {1 |-> <F64>}}, {|->})
+    in runFiveFolds(g, 3, env) = <FoldPassed> and
+       foldDeclaredEffects(g, 3) = {t1, t2} and
+       foldRequiredSlots(g, 3) = {0}
+  post RESULT;
+
+  -- REQ-1
+  -- REQ-3
+  law_obsIndicatorRejectsEffects : nat * nat * EffectTag +> bool
+  law_obsIndicatorRejectsEffects(slot, fid, tag) ==
+    let expr : CombExpr = {
+          0 |-> mk_FieldReadNode(slot, fid, <F64>),
+          1 |-> mk_CompareNode(<Eq>, 0, 0),
+          2 |-> mk_WhenEmitNode(1, 0, tag)
+        },
+        env : CompileEnv = mk_CompileEnv({slot |-> {fid |-> <F64>}}, {|->})
+    in runFiveFolds(expr, 2, env) = <FoldPassed> and
+       runObsIndicatorFolds(expr, 2, env) = <CrossUniverseViolation>
+  post RESULT;
+
+end combinator_algebra
