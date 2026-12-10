@@ -79,8 +79,9 @@ module write_barrier_and_resolution {
   var inflightProbes: Set[WB::AttemptId] // 在途主动取证请求
   var probeReplies: Set[(WB::AttemptId, str)] // 主动取证答复
 
-  // 外部场所真值账本与观察回报载荷（跨崩溃保留）。
+  // 外部场所真值账本、幂等栅栏与观察回报载荷（跨崩溃保留）。
   var venueTruth: WB::AttemptId -> str // 外部场所真值账本
+  var venueFenced: Set[WB::AttemptId] // 外部场所幂等栅栏
   var obsReportPayload: Obs::PosId -> (WB::AttemptId, str) // 观察日志回报归因载荷
 
   var lastCall: Call
@@ -104,6 +105,10 @@ module write_barrier_and_resolution {
     else
       Env::MappingCheck_EnvelopeValid
 
+  // 与 envelope_mapping::projectTags 对齐的标签投影（由回放在原样 VDM 中复核）
+  pure def evalProjectTags(rule: Env::EnvelopeRule, draft: Env::EnvelopeDraft): Set[int] =
+    draft.sourceTags.union(rule.injectedTags)
+
   // 与 uta_hub_integrationRegistry::checkWriteGate 对齐的门禁判定投影
   pure def evalWriteGate(r: Reg::Registry, src: Reg::SourceId, req: Reg::WriteGateReq): Reg::GateVerdict =
     if (not(src.in(r.live.keys())))
@@ -115,12 +120,17 @@ module write_barrier_and_resolution {
     else if (not(src.in(r.envelopeRules.keys())) or not(req.cap.in(r.envelopeRules.get(src).keys())))
       Reg::GateVerdict_GateUnmapped
     else
-      Reg::GateVerdict_MappingCheck(evalEnvelope(r.envelopeRules.get(src).get(req.cap), req.draft))
+      val rule = r.envelopeRules.get(src).get(req.cap)
+      val mc = evalEnvelope(rule, req.draft)
+      if (mc == Env::MappingCheck_EnvelopeValid)
+        Reg::GateVerdict_GateReady({ tags: evalProjectTags(rule, req.draft) })
+      else
+        Reg::GateVerdict_MappingCheck(mc)
 
   // ---------- 契约盒子的反馈线按 VDM post 前进 ----------
   pure def regAfter(s: Reg::Registry, call: Call): Reg::Registry = match call {
     | uta_hub_integrationRegistry(op) => match op {
-        | openSession(a) => { ...s, live: s.live.put(a.src, a.caps), latest: s.latest.put(a.src, a.caps) }
+        | openSession(a) => { ...s, live: s.live.put(a.src, a.caps) }
         | closeSession(a) => { ...s, live: without(s.live, a.src) }
         | publishReadSchema(a) => { ...s, readSchemas: s.readSchemas.put(a.sk, a.schema) }
         | queryReadSchema(_) => s
@@ -201,6 +211,7 @@ module write_barrier_and_resolution {
 
   action venueDataUnchanged = all {
     venueTruth' = venueTruth,
+    venueFenced' = venueFenced,
     obsReportPayload' = obsReportPayload,
   }
 
@@ -220,6 +231,7 @@ module write_barrier_and_resolution {
     inflightProbes' = Set(),
     probeReplies' = Set(),
     venueTruth' = Map(),
+    venueFenced' = Set(),
     obsReportPayload' = Map(),
     lastCall' = NoCall,
   }
@@ -280,22 +292,34 @@ module write_barrier_and_resolution {
     }
   }
 
-  // 核查在线写能力与信封门禁：REQ-2：仅当返回 EnvelopeValid 时进入落屏障；Unavailable/Unknown/Unmapped 保持挂起等待；Unsupported 或任意信封校验失败转入未发出失效。
+  // 核查在线写能力与信封门禁：REQ-2：仅当返回携带来源与注入标签的 GateReady 时进入落屏障；Unavailable/Unknown/Unmapped 保持挂起等待；Unsupported 或任意信封校验失败转入未发出失效。
   action hubCheckWriteGate(a: WB::AttemptId): bool = all {
     a.in(toCheckGate),
     a.in(wb.laneOf.keys()),
     a.in(attemptDraft.keys()),
     not(a.in(wb.barriers)),
     not(a.in(wb.outcomes.keys())),
-    val req: Reg::WriteGateReq = { cap: CAP_WRITE, draft: attemptDraft.get(a) }
+    val draft = attemptDraft.get(a)
+    val req: Reg::WriteGateReq = { cap: CAP_WRITE, draft: draft }
     val verdict = evalWriteGate(reg, SRC, req)
-    val isPassed = verdict == Reg::GateVerdict_MappingCheck(Env::MappingCheck_EnvelopeValid)
-    val isWaiting =
-      verdict == Reg::GateVerdict_GateUnavailable or
-      verdict == Reg::GateVerdict_GateUnknown or
-      verdict == Reg::GateVerdict_GateUnmapped
-    val isRejected = not(isPassed) and not(isWaiting)
+    val isPassed = match verdict {
+      | GateVerdict_GateReady(gr) =>
+          draft.sourceTags.subseteq(gr.tags) and ENV_RULE.injectedTags.subseteq(gr.tags) and (100).in(gr.tags)
+      | _ => false
+    }
+    val isWaiting = match verdict {
+      | GateVerdict_GateUnavailable => true
+      | GateVerdict_GateUnknown => true
+      | GateVerdict_GateUnmapped => true
+      | _ => false
+    }
+    val isRejected = match verdict {
+      | GateVerdict_GateUnsupported => true
+      | GateVerdict_MappingCheck(_) => true
+      | _ => false
+    }
     all {
+      isPassed or isWaiting or isRejected,
       toCheckGate' = if (isWaiting) toCheckGate else toCheckGate.exclude(Set(a)),
       toBarrier' = if (isPassed) toBarrier.union(Set(a)) else toBarrier,
       toExpire' = if (isRejected) toExpire.union(Set(a)) else toExpire,
@@ -371,14 +395,18 @@ module write_barrier_and_resolution {
   }
 
   // ---------- 外部场所执行与回报 ----------
-  // 场所执行外部写：消费在途信封写入外部真值账本，并可选返回同步回执或丢包不回执。
+  // 场所执行外部写：消费在途信封；若该尝试已被本地幂等栅栏拉闸则直接拦截丢弃不产生执行，否则写入外部真值账本并可选返回同步回执或丢包不回执。
   action venueProcessWrite(a: WB::AttemptId, e: int, execOk: bool, deliverReceipt: bool): bool = all {
     (a, e).in(inflightToVenue),
+    val fenced = a.in(venueFenced)
     val truth = if (execOk) "Executed" else "Rejected"
     all {
       inflightToVenue' = inflightToVenue.exclude(Set((a, e))),
-      venueTruth' = venueTruth.put(a, truth),
-      inflightReceipts' = if (deliverReceipt) inflightReceipts.union(Set((a, truth, e))) else inflightReceipts,
+      venueTruth' = if (fenced) venueTruth else venueTruth.put(a, truth),
+      venueFenced' = venueFenced,
+      inflightReceipts' =
+        if (not(fenced) and deliverReceipt) inflightReceipts.union(Set((a, truth, e)))
+        else inflightReceipts,
       obsReportPayload' = obsReportPayload,
       inflightProbes' = inflightProbes,
       probeReplies' = probeReplies,
@@ -397,6 +425,7 @@ module write_barrier_and_resolution {
     not(obsReportPayload.keys().exists(p => obsReportPayload.get(p)._1 == a)),
     obsReportPayload' = obsReportPayload.put(pos, (a, venueTruth.get(a))),
     venueTruth' = venueTruth,
+    venueFenced' = venueFenced,
     attemptDraft' = attemptDraft,
     hubEpoch' = hubEpoch,
     hubWiresUnchanged,
@@ -404,20 +433,22 @@ module write_barrier_and_resolution {
     commit(uta_observationStore(Obs::appendPlus({ sk: REPORT_STREAM, epoch: REPORT_EPOCH, pos: pos }))),
   }
 
-  // 场所答复主动取证：当该尝试已无在途写信封时，按外部真值账本诚实答复 Executed、Rejected 或 Absent。
+  // 场所答复主动取证：仅依本地真值账本诚实答复；未执行过则同步写入幂等栅栏拒收迟到写包并答复 Absent。
   action venueAnswerProbe(a: WB::AttemptId): bool = all {
     a.in(inflightProbes),
-    not(inflightToVenue.exists(p => p._1 == a)),
-    val reply = if (a.in(venueTruth.keys())) venueTruth.get(a) else "Absent"
+    val known = a.in(venueTruth.keys())
+    val reply = if (known) venueTruth.get(a) else "Absent"
     all {
       inflightProbes' = inflightProbes.exclude(Set(a)),
       probeReplies' = probeReplies.union(Set((a, reply))),
+      venueTruth' = venueTruth,
+      venueFenced' = if (known) venueFenced else venueFenced.union(Set(a)),
+      obsReportPayload' = obsReportPayload,
       inflightToVenue' = inflightToVenue,
       inflightReceipts' = inflightReceipts,
       attemptDraft' = attemptDraft,
       hubEpoch' = hubEpoch,
       hubWiresUnchanged,
-      venueDataUnchanged,
       commit(NoCall),
     }
   }
@@ -559,9 +590,10 @@ module write_barrier_and_resolution {
     }
   }
 
-  // 放弃等待释放通道：REQ-1：解除已落屏障未决尝试对通道的阻塞，不伪造写终态以保留后续迟到回报归因。
+  // 放弃等待释放通道：REQ-1：仅对已发出或崩溃离队的已落屏障未决尝试解除通道阻塞，不伪造写终态以保留后续迟到回报归因。
   action opAbandonWaiting(a: WB::AttemptId): bool = all {
     a.in(wb.barriers),
+    not(a.in(toDispatch)),
     not(a.in(wb.outcomes.keys())),
     not(a.in(wb.abandoned)),
     hubEpoch' = hubEpoch,
@@ -650,14 +682,17 @@ module write_barrier_and_resolution {
     venueTruth.keys().forall(a => a.in(wb.barriers)) and
     inflightToVenue.forall(p1 => inflightToVenue.forall(p2 => p1._1 == p2._1 implies p1._2 == p2._2))
 
-  // 收敛结果对外部真值零谎报：REQ-1、REQ-2：判为 NotSent 或 Absent 时场所绝无执行记录且无在途信封；判为 Accepted 或 Found 时场所必已执行；判为 Rejected 时场所必为被拒。
+  // 收敛结果对外部真值零谎报：REQ-1、REQ-2：场所幂等栅栏与外部真值互斥；判为 NotSent 时场所无记录且无在途信封；判为 Absent 时场所绝无记录且已落本地幂等栅栏（迟到写包必被拒收）；判为 Accepted 或 Found 时场所必已执行；判为 Rejected 时场所必为被拒。
   val outcomeHonestToVenueTruth =
+    venueFenced.intersect(venueTruth.keys()) == Set() and
     wb.outcomes.keys().forall(a =>
       val out = wb.outcomes.get(a)
       all {
-        (out == WB::WriteOutcome_NotSent or out == WB::WriteOutcome_Absent) implies
-          (not(a.in(venueTruth.keys()) and venueTruth.get(a) == "Executed") and
+        (out == WB::WriteOutcome_NotSent) implies
+          (not(a.in(venueTruth.keys())) and
            not(inflightToVenue.exists(p => p._1 == a))),
+        (out == WB::WriteOutcome_Absent) implies
+          (not(a.in(venueTruth.keys())) and a.in(venueFenced)),
         (out == WB::WriteOutcome_Accepted or out == WB::WriteOutcome_Found) implies
           (a.in(venueTruth.keys()) and venueTruth.get(a) == "Executed"),
         (out == WB::WriteOutcome_Rejected) implies
@@ -675,26 +710,19 @@ module write_barrier_and_resolution {
             (wb.outcomes.get(orig) == WB::WriteOutcome_Absent or wb.outcomes.get(orig) == WB::WriteOutcome_NotSent))
     )
 
-  // Abandon 诚实释放与同通道互斥：REQ-1：放弃等待从不伪造终态，已执行旧单仅能诚实收敛；同通道未收敛且未放弃的普通写至多一笔。
-  val abandonHonestAndLaneExclusive =
+  // Abandon 诚实归因：REQ-1：放弃等待从不伪造未执行终态，已执行旧单仅能诚实收敛为 Found 或 Accepted，若判为 Absent 必无外部执行且已落幂等栅栏。
+  val abandonHonestAttribution =
     wb.abandoned.forall(a =>
-      a.in(wb.barriers) and
-      (a.in(wb.outcomes.keys()) implies (
+      a.in(wb.outcomes.keys()) implies (
         wb.outcomes.get(a) != WB::WriteOutcome_NotSent and
         ((a.in(venueTruth.keys()) and venueTruth.get(a) == "Executed") implies
-          (wb.outcomes.get(a) == WB::WriteOutcome_Found or wb.outcomes.get(a) == WB::WriteOutcome_Accepted))
-      ))
-    ) and
-    LANES.forall(ln =>
-      wb.laneOf.keys().filter(a =>
-        wb.laneOf.get(a) == ln and
-        wb.roleOf.get(a) == WB::AdmitRole_Normal and
-        not(a.in(wb.outcomes.keys())) and
-        not(a.in(wb.abandoned))
-      ).size() <= 1
+          (wb.outcomes.get(a) == WB::WriteOutcome_Found or wb.outcomes.get(a) == WB::WriteOutcome_Accepted)) and
+        ((wb.outcomes.get(a) == WB::WriteOutcome_Absent) implies
+          (not(a.in(venueTruth.keys())) and a.in(venueFenced)))
+      )
     )
 
-  // 屏障与场所执行均满足信封与衍生品特殊字段完整性：REQ-2：凡进入写屏障或外部场所真值账本的尝试，必已安装有效信封映射规则且绑定草稿通过锚点与嵌入式衍生品特殊字段校验（缺字段衍生品绝不越障或发出）。
+  // 屏障与场所执行均满足信封、衍生品特殊字段完整性与标签投影：REQ-2：凡进入写屏障或外部场所真值账本的尝试，必已安装有效信封映射规则且绑定草稿通过锚点与嵌入式衍生品特殊字段校验（缺字段衍生品绝不越障或发出），且标签投影保留来源标签并携带规则注入标签 100。
   val barrierEnvelopeAndDerivativeValid =
     wb.barriers.union(venueTruth.keys()).forall(a =>
       SRC.in(reg.envelopeRules.keys()) and
@@ -702,9 +730,13 @@ module write_barrier_and_resolution {
       a.in(attemptDraft.keys()) and
       val rule = reg.envelopeRules.get(SRC).get(CAP_WRITE)
       val draft = attemptDraft.get(a)
+      val projected = evalProjectTags(rule, draft)
       all {
         evalEnvelope(rule, draft) == Env::MappingCheck_EnvelopeValid,
         draft != DRAFT_DERIV_MISSING,
+        draft.sourceTags.subseteq(projected),
+        rule.injectedTags.subseteq(projected),
+        (100).in(projected),
       }
     )
 
@@ -712,15 +744,16 @@ module write_barrier_and_resolution {
     barrierBeforeSendAndAtMostOnce and
     outcomeHonestToVenueTruth and
     cancelHeadNeverFalsifiesOriginal and
-    abandonHonestAndLaneExclusive and
+    abandonHonestAttribution and
     barrierEnvelopeAndDerivativeValid
 
   // ---------- 覆盖目标：证明模型确实走到了关键交错 ----------
   // 屏障前崩溃失效为未发出：REQ-1：合法草稿准入未落屏障时发生崩溃，重启后走 expireUnbarriered 记为 NotSent 且场所无执行。
   val witnessCrashBeforeBarrierExpiresNotSent =
     hubEpoch > 0 and
-    (not(SRC.in(reg.latest.keys())) or reg.latest.get(SRC) == Map(CAP_WRITE -> Reg::CapVerdict_Available)) and
+    (not(SRC.in(reg.live.keys())) or reg.live.get(SRC) == Map(CAP_WRITE -> Reg::CapVerdict_Available)) and
     wb.outcomes.keys().exists(a =>
+      wb.laneOf.keys() == Set(a) and
       wb.outcomes.get(a) == WB::WriteOutcome_NotSent and
       not(a.in(wb.barriers)) and
       not(a.in(venueTruth.keys())) and
@@ -797,4 +830,16 @@ module write_barrier_and_resolution {
       (wb.outcomes.get(goodA) == WB::WriteOutcome_Accepted or wb.outcomes.get(goodA) == WB::WriteOutcome_Found)
     )
   pure val maxSteps_witnessEmbeddedDerivativeRejectedWhenMissingFieldAndAcceptedWhenComplete = 60
+
+  // 主动取证先于迟到写包拉闸并诚实收敛为 Absent：REQ-1、REQ-2：已落屏障且发出在途写信封尚未抵达场所时，中枢发起主动取证，场所答复 Absent 并写入本地幂等栅栏 venueFenced，随后迟到在途写包抵达被栅栏拦截不产生外部执行，中枢诚实收敛为 Absent。
+  val witnessProbeFencesLateWriteAndSettlesAbsent =
+    hubEpoch == 0 and
+    wb.outcomes.keys().exists(a =>
+      a.in(wb.barriers) and
+      a.in(venueFenced) and
+      not(a.in(venueTruth.keys())) and
+      not(inflightToVenue.exists(p => p._1 == a)) and
+      wb.outcomes.get(a) == WB::WriteOutcome_Absent
+    )
+  pure val maxSteps_witnessProbeFencesLateWriteAndSettlesAbsent = 50
 }

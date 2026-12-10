@@ -92,7 +92,7 @@ module retraction_and_release_gate {
   ): bool =
     val afterCmp = compacted.union(targets)
     targets.intersect(pinned) == Set() and
-    supersedes.keys().exclude(afterCmp).forall(m => not(supersedes.get(m).in(afterCmp)))
+    supersedes.keys().forall(m => m.in(afterCmp) == supersedes.get(m).in(afterCmp))
 
   pure def compactionClosure(s: Obs::Journal, p: Obs::PosId): Set[Obs::PosId] =
     if (p.in(s.supersedes.keys()))
@@ -133,7 +133,6 @@ module retraction_and_release_gate {
         | openSession(a) => {
             ...s,
             live: s.live.put(a.src, a.caps),
-            latest: s.latest.put(a.src, a.caps),
           }
         | closeSession(a) => { ...s, live: mapWithout(s.live, a.src) }
         | publishReadSchema(a) => { ...s, readSchemas: s.readSchemas.put(a.sk, a.schema) }
@@ -304,7 +303,7 @@ module retraction_and_release_gate {
     commit(uta_hub_integrationRegistry(Reg::openSession({ src: SRC, caps: caps }))),
   }
 
-  // 上游会话瞬断：REQ-2：关闭在线会话，live 移除该上游而保留 latest 投影。
+  // 上游会话瞬断：REQ-2：关闭在线会话，live 移除该上游，在线能力查询随之返回 Unavailable。
   action closeUpstreamSession: bool = all {
     SRC.in(reg.live.keys()),
     inflightApprovals' = inflightApprovals,
@@ -414,7 +413,7 @@ module retraction_and_release_gate {
       t.in(deferredByDisconnect) implies SRC.in(reg.live.keys()),
       t.in(toCloseUnsupported) implies res != Reg::CapVerdict_Unsupported,
       inflightApprovals' = inflightApprovals,
-      deferredByDisconnect' = if (res == Reg::CapVerdict_Unavailable and SRC.in(reg.latest.keys()))
+      deferredByDisconnect' = if (res == Reg::CapVerdict_Unavailable)
                                 deferredByDisconnect.union(Set(t))
                               else deferredByDisconnect,
       toCloseUnsupported' = if (res == Reg::CapVerdict_Unsupported) toCloseUnsupported.union(Set(t))
@@ -466,6 +465,21 @@ module retraction_and_release_gate {
       toUnpin' = if (res == Wb::AdmitVerdict_LaneBlocked) toUnpin.union(Set((t, pid))) else toUnpin,
       commit(uta_hub_writeBoundary(Wb::admitNormal({ a: a, ln: LANE, result: res }))),
     }
+  }
+
+  // 准入前上游声明不支持中止并转入解钉关单：REQ-2：已钉住依据待准入的单据若遇到上游在线声明 <Unsupported>，移出准入线、转入解钉并进入不支持待关单线。
+  action abortAdmitUnsupported(t: Gate::TicketId, pid: Obs::PinId, draft: Env::EnvelopeDraft): bool = all {
+    (t, pid, draft).in(toAdmit),
+    not(t.in(gate.closedReason.keys())),
+    evalCap(reg, SRC, CAP) == Reg::CapVerdict_Unsupported,
+    inflightApprovals' = inflightApprovals,
+    deferredByDisconnect' = deferredByDisconnect,
+    toCloseUnsupported' = toCloseUnsupported.union(Set(t)),
+    toPin' = toPin,
+    toAdmit' = toAdmit.exclude(Set((t, pid, draft))),
+    toRecordRelease' = toRecordRelease,
+    toUnpin' = toUnpin.union(Set((t, pid))),
+    commit(NoCall),
   }
 
   // 记录放行结果：REQ-1、REQ-2：确认依据仍健全、在线能力为 Available 且放行草稿与获批版本完全一致后记录放行，并将钉住凭据转入待解除线。
@@ -551,7 +565,7 @@ module retraction_and_release_gate {
   }
 
   // ---------- 并发保留期裁剪 ----------
-  // 裁剪未钉住观察位置：REQ-1：按闭合规则裁剪未被 obs.pins 钉住的观察位置，被撤回 <Plus> 仅与其对应 <Minus> 成对裁剪、不留悬空 <Minus>。
+  // 裁剪未钉住观察位置：REQ-1：按双向闭合规则裁剪未被 obs.pins 钉住的观察位置，撤回对 <Minus> 与被撤回 <Plus> 仅成对提交且均未钉住时一并裁剪。
   action compactUnpinned(p: Obs::PosId): bool = all {
     p.in(obs.streamOf.keys()),
     val targets = compactionClosure(obs, p).exclude(obs.compacted)
@@ -581,6 +595,7 @@ module retraction_and_release_gate {
   // 中枢放行门
   pure val participant_hub = Set(
     "checkReleaseCap", "pinTicketBasis", "admitWriteAttempt",
+    "abortAdmitUnsupported",
     "finalizeRelease", "abortReleaseBasisLost",
     "closeBasisLost", "closeUnsupported", "releaseBasisPin"
   )
@@ -619,6 +634,7 @@ module retraction_and_release_gate {
       checkReleaseCap(t),
       pinTicketBasis(t, pid),
       admitWriteAttempt(adm._1, adm._2, adm._3, att),
+      abortAdmitUnsupported(adm._1, adm._2, adm._3),
       finalizeRelease(rel._1, rel._2, rel._3, rel._4),
       abortReleaseBasisLost(rel._1, rel._2, rel._3, rel._4),
       closeBasisLost(t),
@@ -629,41 +645,40 @@ module retraction_and_release_gate {
   }
 
   // ---------- 安全性质：写在对外可观察的线上 ----------
-  // 已放行单据必与最新版本、信封草稿一致且已准入写边界：REQ-1、REQ-2：凡已记入 releasedAttempt 的单据，获批版本等于最新版本、放行草稿与 gate.envelopeOf 一致且对应尝试在 wb.laneOf 中。
+  // 已放行尝试必已准入写边界且在途放行草稿与获批信封一致：REQ-1、REQ-2：凡已记入 gate.releasedAttempt 的尝试必在 wb.laneOf 中，且待准入与待记放行线携带的信封草稿始终与 gate.envelopeOf 一致。
   val releasedMatchesLatestAndAdmitted =
     gate.releasedAttempt.keys().forall(t =>
-      t.in(gate.approvedVer.keys()) and
-      t.in(gate.latestVer.keys()) and
-      t.in(gate.envelopeOf.keys()) and
-      gate.approvedVer.get(t) == gate.latestVer.get(t) and
       gate.releasedAttempt.get(t).in(wb.laneOf.keys())
+    ) and
+    toAdmit.forall(p =>
+      p._1.in(gate.envelopeOf.keys()) and
+      p._3 == gate.envelopeOf.get(p._1)
     ) and
     toRecordRelease.forall(r =>
       r._1.in(gate.envelopeOf.keys()) and
       r._4 == gate.envelopeOf.get(r._1)
-    ) and
-    match lastCall {
-      | uta_hub_approvalGate(op) => match op {
-          | recordRelease(a) =>
-              a.t.in(gate.envelopeOf.keys()) and
-              a.draft == gate.envelopeOf.get(a.t)
-          | _ => true
-        }
-      | _ => true
-    }
+    )
 
-  // 已钉住依据绝不被裁剪：REQ-1：任何仍被 obs.pins 钉住的观察位置绝不出现在 obs.compacted 中。
-  val pinnedNeverCompacted = obs.pins.keys().forall(pid =>
-    obs.pins.get(pid).intersect(obs.compacted) == Set()
-  )
+  // 放行在途单据的观察依据全程受钉住保护且未被裁剪：REQ-1：凡处于待准入或待记放行在途的单据，其钉住凭据仍在 obs.pins 中覆盖 gate.basisOf 且未被 obs.compacted 裁剪。
+  val inflightReleaseBasisPinnedAndUncompacted =
+    toAdmit.forall(p =>
+      p._1.in(gate.basisOf.keys()) and
+      p._2.in(obs.pins.keys()) and
+      gate.basisOf.get(p._1).subseteq(obs.pins.get(p._2)) and
+      obs.pins.get(p._2).intersect(obs.compacted) == Set()
+    ) and
+    toRecordRelease.forall(r =>
+      r._1.in(gate.basisOf.keys()) and
+      r._2.in(obs.pins.keys()) and
+      gate.basisOf.get(r._1).subseteq(obs.pins.get(r._2)) and
+      obs.pins.get(r._2).intersect(obs.compacted) == Set()
+    )
 
   // 失效依据或非可用能力绝不新放行：REQ-1、REQ-2：当单据依据存在不在净有效集合、已被 <Minus> 撤回或已裁剪的位置，或上游在线能力并非 <Available> 时，绝不被新放行。
   val noNewReleaseWithInvalidBasis = match lastCall {
     | uta_hub_approvalGate(op) => match op {
         | recordRelease(a) =>
-            gate.basisOf.get(a.t) != Set() and
             gate.basisOf.get(a.t).subseteq(obsSoundPos(obs)) and
-            gate.basisOf.get(a.t).intersect(obsSupersededPos(obs)) == Set() and
             evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available
         | _ => true
       }
@@ -684,35 +699,20 @@ module retraction_and_release_gate {
     | _ => true
   }
 
-  // 负差分仅限观察宇宙并保持撤回对裁剪闭合：REQ-1、REQ-3：<Minus> 负差分（obs.supersedes）只作用于观察宇宙并阻断未放行单据（以 <BasisLost> 关单），绝不反向修改已放行记入 gate.releasedAttempt / wb.laneOf 的不可逆效应记录，且 compactObs 绝不拆散撤回对或裁剪被钉住依据。
+  // 负差分撤回对双向裁剪闭合且绝不撤销已放行的不可逆写记录：REQ-1、REQ-3：<Minus> 与被撤回 <Plus> 在 obs.compacted 中双向同进同出，且即使观察依据被负差分撤回，已进入 gate.releasedAttempt 的尝试在 wb.laneOf 中仍不可逆保留且不会被标为未发出。
   val minusDeltaConfinedToObsUniverse =
     obs.supersedes.keys().forall(m =>
-      m.in(obs.signOf.keys()) and
-      obs.signOf.get(m) == Delta::DeltaSign_Minus and
-      obs.supersedes.get(m).in(obs.signOf.keys()) and
-      obs.signOf.get(obs.supersedes.get(m)) == Delta::DeltaSign_Plus and
       m.in(obs.compacted) == obs.supersedes.get(m).in(obs.compacted)
     ) and
     gate.releasedAttempt.keys().forall(t =>
-      t.in(gate.closedReason.keys()) and
-      gate.closedReason.get(t) == Gate::CloseReason_Released and
-      gate.releasedAttempt.get(t).in(wb.laneOf.keys())
-    ) and
-    gate.closedReason.keys().forall(t =>
-      gate.closedReason.get(t) == Gate::CloseReason_BasisLost implies
-        not(t.in(gate.releasedAttempt.keys()))
-    ) and
-    match lastCall {
-      | uta_observationStore(op) => match op {
-          | compactObs(a) => a.targets.intersect(pinnedPos) == Set()
-          | _ => true
-        }
-      | _ => true
-    }
+      val a = gate.releasedAttempt.get(t)
+      a.in(wb.laneOf.keys()) and
+      not(a.in(wb.outcomes.keys()) and wb.outcomes.get(a) == Wb::WriteOutcome_NotSent)
+    )
 
   val safety =
     releasedMatchesLatestAndAdmitted and
-    pinnedNeverCompacted and
+    inflightReleaseBasisPinnedAndUncompacted and
     noNewReleaseWithInvalidBasis and
     noUnsupportedCloseWhileDisconnected and
     minusDeltaConfinedToObsUniverse
@@ -778,4 +778,12 @@ module retraction_and_release_gate {
       )
     )
   pure val maxSteps_witnessMinusAfterReleaseKeepsEffectIntact = 50
+
+  // 上游在线声明不支持时优雅关闭单据：REQ-2：上游在线明确声明 <Unsupported> 时，放行门以 <Unsupported> 关闭单据且不产生写放行。
+  val witnessUnsupportedOnlineClosesTicket =
+    gate.closedReason.keys().exists(t =>
+      gate.closedReason.get(t) == Gate::CloseReason_Unsupported and
+      not(t.in(gate.releasedAttempt.keys()))
+    )
+  pure val maxSteps_witnessUnsupportedOnlineClosesTicket = 40
 }

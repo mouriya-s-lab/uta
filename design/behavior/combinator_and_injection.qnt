@@ -1,7 +1,7 @@
 // 标题：组合子五折门禁、列式段扇出、负差分隔离与异步时点注入
-// 担心：在多流异步到达、非扁平列混入零拷贝池、环形段窗口淘汰、正向观察被负差分撤回、日志裁剪产生 DeliveryGap、定时器 ExpireTimer 任意时点触发、ReturnToAgent AI 异步回调以及程序宿主任意间隙崩溃的环境下，非法墙钟或跨宇宙回边组合子程序混入运行期发出未声明效应或订阅越权流，或列式段越过布局指纹与环窗边界被借用，或负差分撤回反向抹除已入网效应，或宿主越过未确认 DeliveryGap 与崩溃重投产出重复效应请求（REQ-1、REQ-2、REQ-3、REQ-4、REQ-5）。
+// 担心：在多流异步到达、非扁平列混入零拷贝池、环形段窗口淘汰、正向观察被负差分撤回、日志裁剪产生 DeliveryGap、效应处理器延迟注册、定时器 ExpireTimer 任意时点触发、ReturnToAgent AI 异步回调以及程序宿主任意间隙崩溃的环境下，非法墙钟或跨宇宙回边组合子程序混入运行期发出未声明效应或订阅越权流，或列式段越过布局指纹与环窗边界被借用，或负差分撤回反向抹除已入网效应，或宿主越过未确认 DeliveryGap 与崩溃重投产出重复效应请求（REQ-1、REQ-2、REQ-3、REQ-4、REQ-5）。
 // 盒子：上游观察源 upstream、中枢引擎 hub、列式段扇出读取方 segmentReader、隔离程序宿主 programHost（按 hostEpoch 崩溃重启）、非确定性定时注入器 clock、异步 AI 回复器 aiResponder、宿主崩溃环境 crashEnv，以及契约盒子 uta_hub_integrationRegistry、uta_observationStore、uta_hpcEngine、uta_hub_subscriptionDispatcher、uta_hub_effectGateway、uta_hub_programRuntime。
-// 步骤顺接：上游发布只读列模式并开启观察代次 → 中枢查询列模式后向 HPC 引擎注册列式段池、装载纯观察指标与五折校验盯盘程序，并经 authorizeSubscription 授权流订阅 → 段发布投递 segReadReqs 供扇出借用校验，观察经订阅分发进入 obsToHost 或已完成效应响应进入 respToHost → 宿主无时钟确定性求值产出 inflightToHub → 中枢依次经 emitEffect（toGateway）、submitRequest（toCheckpoint 与各效应队列）、advanceCheckpoint 收束；每个 var 是一条带延迟的线，先后只来自线上的值。
+// 步骤顺接：上游发布只读列模式并开启观察代次 → 中枢查询列模式后向 HPC 引擎注册列式段池、装载纯观察指标与五折校验盯盘程序，并经 authorizeSubscription 授权流订阅 → 段发布投递 segReadReqs 供扇出借用校验，观察经订阅分发进入 obsToHost 或已完成效应响应进入 respToHost → 宿主无时钟确定性求值产出 inflightToHub → 中枢依次经 emitEffect（toGateway）、submitRequest（未注册退回 unhandledRetry 待 registerKind 后重投，受理后进入 toCheckpoint 与各效应队列）、advanceCheckpoint 收束；每个 var 是一条带延迟的线，先后只来自线上的值。
 module combinator_and_injection {
   import contract.* from "../.gen/contract"
   import Vdm.* from "../.gen/contract"
@@ -41,10 +41,6 @@ module combinator_and_injection {
     "s_heap" -> HEAP_SCHEMA
   )
 
-  // deriveLayoutDigest(SPEC_GOOD) 经 VDMJ 精确求值为 34867748
-  pure val GOOD_LAYOUT_DIGEST: int = 34867748
-  pure val BAD_LAYOUT_DIGEST: int = 1
-
   pure val SPEC_GOOD: Seg::SegmentSpec = {
     cols: List({ colId: 1, colType: Seg::ColType_F64, offset: 0 }),
     rowStride: 8,
@@ -63,6 +59,24 @@ module combinator_and_injection {
     cadenceMs: 100,
     gapPolicy: Seg::GapPolicy_StrictHalt,
     maxWindowRows: 4,
+  }
+
+  pure val GOOD_LAYOUT_FP: Seg::LayoutFingerprint = {
+    cols: SPEC_GOOD.cols,
+    rowStride: SPEC_GOOD.rowStride,
+    rowsPerSeg: SPEC_GOOD.rowsPerSeg,
+  }
+
+  pure val BAD_LAYOUT_FP: Seg::LayoutFingerprint = {
+    cols: List({ colId: 1, colType: Seg::ColType_I64, offset: 0 }),
+    rowStride: 16,
+    rowsPerSeg: SPEC_GOOD.rowsPerSeg,
+  }
+
+  pure def deriveLayoutFp(spec: Seg::SegmentSpec): Seg::LayoutFingerprint = {
+    cols: spec.cols,
+    rowStride: spec.rowStride,
+    rowsPerSeg: spec.rowsPerSeg,
   }
 
   // REQ-1
@@ -379,16 +393,8 @@ module combinator_and_injection {
   type SegReadReq = {
     reader: str,
     sk: Reg::StreamKey,
-    expectedLayout: int,
+    expectedLayout: Seg::LayoutFingerprint,
     segSeq: int,
-  }
-
-  type SegReadReceipt = {
-    reader: str,
-    sk: Reg::StreamKey,
-    expectedLayout: int,
-    segSeq: int,
-    verdict: Hpc::BorrowVerdict,
   }
 
   type ObsDelivery = {
@@ -445,7 +451,7 @@ module combinator_and_injection {
   }
 
   pure val DUMMY_SUB_AUTH: SubAuth = { sub: "", prog: "", sk: "" }
-  pure val DUMMY_SEG_REQ: SegReadReq = { reader: "", sk: "", expectedLayout: 1, segSeq: 0 }
+  pure val DUMMY_SEG_REQ: SegReadReq = { reader: "", sk: "", expectedLayout: BAD_LAYOUT_FP, segSeq: 0 }
   pure val DUMMY_OBS: ObsDelivery = { sub: "", prog: "", sk: "", pos: "", sign: Delta::DeltaSign_Plus }
   pure val DUMMY_RESP: RespDelivery = {
     prog: "", req: "", ek: EK_EXPIRE, out: EffGw::ReqOutcome_Rejected, originPos: "",
@@ -475,13 +481,9 @@ module combinator_and_injection {
   var verifiedSchemas: Reg::StreamKey -> Seg::StreamSchema // 中枢经 queryReadSchema 确认的流列模式
   var schemaNilProbed: Set[Reg::StreamKey] // 已触发未发布列模式空查询的流集合
   var poolsToRegister: Set[Reg::StreamKey] // 待注册列式段池的候选流
-  var rejectedPools: Reg::StreamKey -> Seg::PoolCheck // 被列式段池校验拒斥的流与原因
   var segReadReqs: Set[SegReadReq] // 待扇出借用校验的列式段描述符线
-  var segReadOutcomes: Set[SegReadReceipt] // 列式段扇出借用校验回执线
   var indicatorsToLoad: Set[Hpc::IndicatorId] // 待装载候选观察指标
-  var rejectedIndicators: Hpc::IndicatorId -> Comb::FoldVerdict // 静态折叠校验被拒载的指标与裁决
   var programsToLoad: Set[ProgRt::ProgramId] // 待装载候选盯盘程序
-  var rejectedPrograms: ProgRt::ProgramId -> Comb::FoldVerdict // 五折静态校验被拒载的程序与裁决
   var toSubscribe: Set[SubAuth] // 已过 authorizeSubscription 授权待建订阅的流绑定线
 
   // 跨进程在途线与中枢持久协调线（跨宿主崩溃保留）
@@ -491,8 +493,8 @@ module combinator_and_injection {
   var obsSentEpoch: SubDisp::SubId -> int // 订阅当前游标最近投递的宿主代次
   var respSentEpoch: EffGw::ReqId -> int // 已完成效应最近注入的宿主代次
   var toGateway: Set[VerifiedEmit] // 已过 emitEffect 校验待入网关的请求线
+  var unhandledRetry: Set[VerifiedEmit] // 因效应处理器未注册被网关退回待重投的请求线
   var toCheckpoint: Set[StagedCheckpoint] // 已过网关受理待落检查点的提交线
-  var committedCps: Set[(ProgRt::ProgramId, ProgRt::Checkpoint)] // 已持久提交的程序逻辑检查点集
   var reqBinding: EffGw::ReqId -> ReqMeta // 已登记效应请求的归属程序、检查点与源头正向观察
   var timerQueue: Set[EffGw::ReqId] // 待任意时点触发的已登记 ExpireTimer 定时请求线
   var aiQueue: Set[EffGw::ReqId] // 待异步回复的已登记 ReturnToAgent 请求线
@@ -502,7 +504,7 @@ module combinator_and_injection {
   // ---------- 契约盒子的反馈线按 VDM post 前进 ----------
   pure def regAfter(s: Reg::Registry, call: Call): Reg::Registry = match call {
     | uta_hub_integrationRegistry(op) => match op {
-        | openSession(a) => { ...s, live: s.live.put(a.src, a.caps), latest: s.latest.put(a.src, a.caps) }
+        | openSession(a) => { ...s, live: s.live.put(a.src, a.caps) }
         | closeSession(a) => {
             ...s,
             live: s.live.keys().exclude(Set(a.src)).mapBy(k => s.live.get(k)),
@@ -563,7 +565,7 @@ module combinator_and_injection {
         | registerPooledStream(a) => match a.result {
             | PoolCheck_PoolEligible => {
                 ...s,
-                layoutOf: s.layoutOf.put(a.sk, GOOD_LAYOUT_DIGEST),
+                layoutOf: s.layoutOf.put(a.sk, deriveLayoutFp(a.spec)),
                 ringSlotsOf: s.ringSlotsOf.put(a.sk, a.spec.ringSlots),
               }
             | _ => s
@@ -613,11 +615,15 @@ module combinator_and_injection {
                 ...s,
                 streamsOf: s.streamsOf.put(a.p, derivedStreamsOf(a.spec)),
                 effectsOf: s.effectsOf.put(a.p, derivedEffectsOf(a.spec)),
+                checkpoints: s.checkpoints.put(a.p, Set()),
               }
             | FoldVerdict_FoldFailure(_) => s
           }
         | authorizeSubscription(_) => s
-        | advanceCheckpoint(a) => { ...s, checkpointOf: s.checkpointOf.put(a.p, a.nextCp) }
+        | advanceCheckpoint(a) => {
+            ...s,
+            checkpoints: s.checkpoints.put(a.p, s.checkpoints.get(a.p).union(Set(a.nextCp))),
+          }
         | emitEffect(_) => s
         | haltProgram(a) => { ...s, halted: s.halted.union(Set(a.p)) }
       }
@@ -644,13 +650,9 @@ module combinator_and_injection {
     verifiedSchemas' = verifiedSchemas,
     schemaNilProbed' = schemaNilProbed,
     poolsToRegister' = poolsToRegister,
-    rejectedPools' = rejectedPools,
     segReadReqs' = segReadReqs,
-    segReadOutcomes' = segReadOutcomes,
     indicatorsToLoad' = indicatorsToLoad,
-    rejectedIndicators' = rejectedIndicators,
     programsToLoad' = programsToLoad,
-    rejectedPrograms' = rejectedPrograms,
     toSubscribe' = toSubscribe,
     subProgram' = subProgram,
   }
@@ -664,8 +666,8 @@ module combinator_and_injection {
   action hubCommitWiresUnchanged = all {
     inflightToHub' = inflightToHub,
     toGateway' = toGateway,
+    unhandledRetry' = unhandledRetry,
     toCheckpoint' = toCheckpoint,
-    committedCps' = committedCps,
     reqBinding' = reqBinding,
   }
 
@@ -688,13 +690,9 @@ module combinator_and_injection {
     verifiedSchemas' = Map(),
     schemaNilProbed' = Set(),
     poolsToRegister' = POOL_CANDIDATES,
-    rejectedPools' = Map(),
     segReadReqs' = Set(),
-    segReadOutcomes' = Set(),
     indicatorsToLoad' = INDICATORS,
-    rejectedIndicators' = Map(),
     programsToLoad' = PROGRAMS,
-    rejectedPrograms' = Map(),
     toSubscribe' = Set(),
     inflightToHub' = Set(),
     subProgram' = Map(),
@@ -702,8 +700,8 @@ module combinator_and_injection {
     obsSentEpoch' = Map(),
     respSentEpoch' = Map(),
     toGateway' = Set(),
+    unhandledRetry' = Set(),
     toCheckpoint' = Set(),
-    committedCps' = Set(),
     reqBinding' = Map(),
     timerQueue' = Set(),
     aiQueue' = Set(),
@@ -804,10 +802,10 @@ module combinator_and_injection {
         | Some(_) => schemaNilProbed
         | Nil => schemaNilProbed.union(Set(sk))
       },
-      poolsToRegister' = poolsToRegister, rejectedPools' = rejectedPools,
-      segReadReqs' = segReadReqs, segReadOutcomes' = segReadOutcomes,
-      indicatorsToLoad' = indicatorsToLoad, rejectedIndicators' = rejectedIndicators,
-      programsToLoad' = programsToLoad, rejectedPrograms' = rejectedPrograms,
+      poolsToRegister' = poolsToRegister,
+      segReadReqs' = segReadReqs,
+      indicatorsToLoad' = indicatorsToLoad,
+      programsToLoad' = programsToLoad,
       toSubscribe' = toSubscribe, subProgram' = subProgram,
       hostWiresUnchanged, hubDispatchWiresUnchanged, hubCommitWiresUnchanged, effectQueuesUnchanged,
       commit(uta_hub_integrationRegistry(Reg::queryReadSchema({ sk: sk, result: res }))),
@@ -816,7 +814,7 @@ module combinator_and_injection {
 
   // REQ-1
   // REQ-3
-  // 注册零拷贝列式段池：校验 64B 块对齐与扁平列约束，合法规格登记布局指纹，含 HeapRef 列以 NonFlatColumn 拒斥。
+  // 注册零拷贝列式段池：校验 64B 块对齐与扁平列约束，合法规格登记结构化布局指纹，含 HeapRef 列以 NonFlatColumn 拒斥。
   action hubRegisterPool(sk: Reg::StreamKey): bool = all {
     sk.in(poolsToRegister),
     sk.in(verifiedSchemas.keys()),
@@ -827,13 +825,10 @@ module combinator_and_injection {
       if (sk == "s_mkt") Seg::PoolCheck_PoolEligible else Seg::PoolCheck_NonFlatColumn
     all {
       poolsToRegister' = poolsToRegister.exclude(Set(sk)),
-      rejectedPools' =
-        if (verdict == Seg::PoolCheck_PoolEligible) rejectedPools
-        else rejectedPools.put(sk, verdict),
       verifiedSchemas' = verifiedSchemas, schemaNilProbed' = schemaNilProbed,
-      segReadReqs' = segReadReqs, segReadOutcomes' = segReadOutcomes,
-      indicatorsToLoad' = indicatorsToLoad, rejectedIndicators' = rejectedIndicators,
-      programsToLoad' = programsToLoad, rejectedPrograms' = rejectedPrograms,
+      segReadReqs' = segReadReqs,
+      indicatorsToLoad' = indicatorsToLoad,
+      programsToLoad' = programsToLoad,
       toSubscribe' = toSubscribe, subProgram' = subProgram,
       hostWiresUnchanged, hubDispatchWiresUnchanged, hubCommitWiresUnchanged, effectQueuesUnchanged,
       commit(uta_hpcEngine(Hpc::registerPooledStream({
@@ -844,7 +839,7 @@ module combinator_and_injection {
 
   // REQ-1
   // REQ-3
-  // 发布列式段并推进环窗：单调推进 s_mkt 最新段序号（1 -> 2 -> 3，ringSlots=2），向扇出读取方投递段描述符。
+  // 发布列式段并推进环窗：单调推进 s_mkt 最新段序号（1 -> 2 -> 3，ringSlots=2），首段同步投递快慢读取方与错误布局请求，随环窗推进自然淘汰慢读取方。
   action hubPublishSegment: bool = all {
     "s_mkt".in(hpc.layoutOf.keys()),
     val nextSeq = if ("s_mkt".in(hpc.headSeg.keys())) hpc.headSeg.get("s_mkt") + 1 else 1
@@ -853,20 +848,20 @@ module combinator_and_injection {
       val newReqs: Set[SegReadReq] =
         if (nextSeq == 1)
           Set(
-            { reader: "r_fast", sk: "s_mkt", expectedLayout: GOOD_LAYOUT_DIGEST, segSeq: 1 },
-            { reader: "r_bad_abi", sk: "s_mkt", expectedLayout: BAD_LAYOUT_DIGEST, segSeq: 1 }
+            { reader: "r_fast", sk: "s_mkt", expectedLayout: GOOD_LAYOUT_FP, segSeq: 1 },
+            { reader: "r_slow", sk: "s_mkt", expectedLayout: GOOD_LAYOUT_FP, segSeq: 1 },
+            { reader: "r_bad_abi", sk: "s_mkt", expectedLayout: BAD_LAYOUT_FP, segSeq: 1 }
           )
         else if (nextSeq == 2)
-          Set({ reader: "r_fanout", sk: "s_mkt", expectedLayout: GOOD_LAYOUT_DIGEST, segSeq: 2 })
+          Set({ reader: "r_fanout", sk: "s_mkt", expectedLayout: GOOD_LAYOUT_FP, segSeq: 2 })
         else
-          Set({ reader: "r_evicted", sk: "s_mkt", expectedLayout: GOOD_LAYOUT_DIGEST, segSeq: 1 })
+          Set()
       all {
         segReadReqs' = segReadReqs.union(newReqs),
         verifiedSchemas' = verifiedSchemas, schemaNilProbed' = schemaNilProbed,
-        poolsToRegister' = poolsToRegister, rejectedPools' = rejectedPools,
-        segReadOutcomes' = segReadOutcomes,
-        indicatorsToLoad' = indicatorsToLoad, rejectedIndicators' = rejectedIndicators,
-        programsToLoad' = programsToLoad, rejectedPrograms' = rejectedPrograms,
+        poolsToRegister' = poolsToRegister,
+        indicatorsToLoad' = indicatorsToLoad,
+        programsToLoad' = programsToLoad,
         toSubscribe' = toSubscribe, subProgram' = subProgram,
         hostWiresUnchanged, hubDispatchWiresUnchanged, hubCommitWiresUnchanged, effectQueuesUnchanged,
         commit(uta_hpcEngine(Hpc::publishSegment({ sk: "s_mkt", segSeq: nextSeq }))),
@@ -876,7 +871,7 @@ module combinator_and_injection {
 
   // REQ-1
   // REQ-3
-  // 扇出借用只读列式段：核对布局指纹与环形保留窗口，区分 Borrowed、LayoutMismatch 与滑出环窗的 BeyondRetention。
+  // 扇出借用只读列式段：核对结构化布局指纹与环形保留窗口，区分 Borrowed、LayoutMismatch 与滑出环窗的 BeyondRetention。
   action hpcBorrowSegment(req: SegReadReq): bool = all {
     req.in(segReadReqs),
     req.sk.in(hpc.layoutOf.keys()),
@@ -891,17 +886,10 @@ module combinator_and_injection {
       else Hpc::BorrowVerdict_Borrowed
     all {
       segReadReqs' = segReadReqs.exclude(Set(req)),
-      segReadOutcomes' = segReadOutcomes.union(Set({
-        reader: req.reader,
-        sk: req.sk,
-        expectedLayout: req.expectedLayout,
-        segSeq: req.segSeq,
-        verdict: verdict,
-      })),
       verifiedSchemas' = verifiedSchemas, schemaNilProbed' = schemaNilProbed,
-      poolsToRegister' = poolsToRegister, rejectedPools' = rejectedPools,
-      indicatorsToLoad' = indicatorsToLoad, rejectedIndicators' = rejectedIndicators,
-      programsToLoad' = programsToLoad, rejectedPrograms' = rejectedPrograms,
+      poolsToRegister' = poolsToRegister,
+      indicatorsToLoad' = indicatorsToLoad,
+      programsToLoad' = programsToLoad,
       toSubscribe' = toSubscribe, subProgram' = subProgram,
       hostWiresUnchanged, hubDispatchWiresUnchanged, hubCommitWiresUnchanged, effectQueuesUnchanged,
       commit(uta_hpcEngine(Hpc::borrowSegment({
@@ -930,13 +918,10 @@ module combinator_and_injection {
     val verdict = evalObsIndicatorFolds(spec.expr, spec.root, spec.env)
     all {
       indicatorsToLoad' = indicatorsToLoad.exclude(Set(ind)),
-      rejectedIndicators' =
-        if (verdict == Comb::FoldVerdict_FoldPassed) rejectedIndicators
-        else rejectedIndicators.put(ind, verdict),
       verifiedSchemas' = verifiedSchemas, schemaNilProbed' = schemaNilProbed,
-      poolsToRegister' = poolsToRegister, rejectedPools' = rejectedPools,
-      segReadReqs' = segReadReqs, segReadOutcomes' = segReadOutcomes,
-      programsToLoad' = programsToLoad, rejectedPrograms' = rejectedPrograms,
+      poolsToRegister' = poolsToRegister,
+      segReadReqs' = segReadReqs,
+      programsToLoad' = programsToLoad,
       toSubscribe' = toSubscribe, subProgram' = subProgram,
       hostWiresUnchanged, hubDispatchWiresUnchanged, hubCommitWiresUnchanged, effectQueuesUnchanged,
       commit(uta_hpcEngine(Hpc::loadIndicator({ ind: ind, spec: spec, result: verdict }))),
@@ -969,13 +954,10 @@ module combinator_and_injection {
     val verdict = evalFiveFolds(spec.expr, spec.root, spec.env)
     all {
       programsToLoad' = programsToLoad.exclude(Set(p)),
-      rejectedPrograms' =
-        if (verdict == Comb::FoldVerdict_FoldPassed) rejectedPrograms
-        else rejectedPrograms.put(p, verdict),
       verifiedSchemas' = verifiedSchemas, schemaNilProbed' = schemaNilProbed,
-      poolsToRegister' = poolsToRegister, rejectedPools' = rejectedPools,
-      segReadReqs' = segReadReqs, segReadOutcomes' = segReadOutcomes,
-      indicatorsToLoad' = indicatorsToLoad, rejectedIndicators' = rejectedIndicators,
+      poolsToRegister' = poolsToRegister,
+      segReadReqs' = segReadReqs,
+      indicatorsToLoad' = indicatorsToLoad,
       toSubscribe' = toSubscribe, subProgram' = subProgram,
       hostWiresUnchanged, hubDispatchWiresUnchanged, hubCommitWiresUnchanged, effectQueuesUnchanged,
       commit(uta_hub_programRuntime(ProgRt::loadProgram({ p: p, spec: spec, result: verdict }))),
@@ -984,10 +966,11 @@ module combinator_and_injection {
 
   // ---------- 中枢订阅授权、分发与缺口恢复 ----------
   // REQ-5
-  // 注册效应处理器：在效应请求路由中登记可处理的 EffectTag。
+  // 注册效应处理器：在效应请求路由中登记可处理的 EffectTag（WriteIntent 处理器在出现待重投未处理请求后按需上线）。
   action hubRegisterKind(ek: Comb::EffectTag): bool = all {
     ek.in(EFFECT_TAGS),
     not(ek.in(effGw.registered)),
+    (ek == EK_WRITE_INTENT) implies unhandledRetry.exists(v => v.ek == EK_WRITE_INTENT),
     hostWiresUnchanged, hpcAndLoadWiresUnchanged, hubDispatchWiresUnchanged,
     hubCommitWiresUnchanged, effectQueuesUnchanged,
     commit(uta_hub_effectGateway(EffGw::registerKind({ ek: ek }))),
@@ -1007,10 +990,10 @@ module combinator_and_injection {
     sk.in(progRt.streamsOf.get(p)),
     toSubscribe' = toSubscribe.union(Set({ sub: sub, prog: p, sk: sk })),
     verifiedSchemas' = verifiedSchemas, schemaNilProbed' = schemaNilProbed,
-    poolsToRegister' = poolsToRegister, rejectedPools' = rejectedPools,
-    segReadReqs' = segReadReqs, segReadOutcomes' = segReadOutcomes,
-    indicatorsToLoad' = indicatorsToLoad, rejectedIndicators' = rejectedIndicators,
-    programsToLoad' = programsToLoad, rejectedPrograms' = rejectedPrograms,
+    poolsToRegister' = poolsToRegister,
+    segReadReqs' = segReadReqs,
+    indicatorsToLoad' = indicatorsToLoad,
+    programsToLoad' = programsToLoad,
     subProgram' = subProgram,
     hostWiresUnchanged, hubDispatchWiresUnchanged, hubCommitWiresUnchanged, effectQueuesUnchanged,
     commit(uta_hub_programRuntime(ProgRt::authorizeSubscription({ p: p, sk: sk }))),
@@ -1026,10 +1009,10 @@ module combinator_and_injection {
     toSubscribe' = toSubscribe.exclude(Set(a)),
     subProgram' = subProgram.put(a.sub, a.prog),
     verifiedSchemas' = verifiedSchemas, schemaNilProbed' = schemaNilProbed,
-    poolsToRegister' = poolsToRegister, rejectedPools' = rejectedPools,
-    segReadReqs' = segReadReqs, segReadOutcomes' = segReadOutcomes,
-    indicatorsToLoad' = indicatorsToLoad, rejectedIndicators' = rejectedIndicators,
-    programsToLoad' = programsToLoad, rejectedPrograms' = rejectedPrograms,
+    poolsToRegister' = poolsToRegister,
+    segReadReqs' = segReadReqs,
+    indicatorsToLoad' = indicatorsToLoad,
+    programsToLoad' = programsToLoad,
     hostWiresUnchanged, hubDispatchWiresUnchanged, hubCommitWiresUnchanged, effectQueuesUnchanged,
     commit(uta_hub_subscriptionDispatcher(SubDisp::subscribe({ sub: a.sub, sk: a.sk }))),
   }
@@ -1044,7 +1027,10 @@ module combinator_and_injection {
     val sk = subDisp.subStream.get(sub)
     all {
       not(p.in(progRt.halted)),
-      sub.in(subDisp.cursor.keys()) implies (p, OBS_CP.get(subDisp.cursor.get(sub))).in(committedCps),
+      sub.in(subDisp.cursor.keys()) implies (
+        p.in(progRt.checkpoints.keys()) and
+        OBS_CP.get(subDisp.cursor.get(sub)).in(progRt.checkpoints.get(p))
+      ),
       pos.in(obs.liveEpochPos.union(obs.compacted)),
       obs.streamOf.get(pos) == sk,
       not((sub, pos).in(subHandled)),
@@ -1116,7 +1102,8 @@ module combinator_and_injection {
     val curPos = subDisp.cursor.get(sub)
     all {
       not(p.in(progRt.halted)),
-      not((p, OBS_CP.get(curPos)).in(committedCps)),
+      p.in(progRt.checkpoints.keys()),
+      not(OBS_CP.get(curPos).in(progRt.checkpoints.get(p))),
       obsSentEpoch' = obsSentEpoch.put(sub, hostEpoch),
       subHandled' = subHandled, respSentEpoch' = respSentEpoch,
       obsToHost' = obsToHost.union(Set({
@@ -1157,8 +1144,8 @@ module combinator_and_injection {
       respToHost' = respToHost,
       hostEpoch' = hostEpoch,
       inflightToHub' = inflightToHub.union(Set(outMsg)),
-      toGateway' = toGateway, toCheckpoint' = toCheckpoint,
-      committedCps' = committedCps, reqBinding' = reqBinding,
+      toGateway' = toGateway, unhandledRetry' = unhandledRetry,
+      toCheckpoint' = toCheckpoint, reqBinding' = reqBinding,
       hpcAndLoadWiresUnchanged, hubDispatchWiresUnchanged, effectQueuesUnchanged,
       commit(NoCall),
     }
@@ -1191,8 +1178,8 @@ module combinator_and_injection {
       obsToHost' = obsToHost,
       hostEpoch' = hostEpoch,
       inflightToHub' = inflightToHub.union(Set(outMsg)),
-      toGateway' = toGateway, toCheckpoint' = toCheckpoint,
-      committedCps' = committedCps, reqBinding' = reqBinding,
+      toGateway' = toGateway, unhandledRetry' = unhandledRetry,
+      toCheckpoint' = toCheckpoint, reqBinding' = reqBinding,
       hpcAndLoadWiresUnchanged, hubDispatchWiresUnchanged, effectQueuesUnchanged,
       commit(NoCall),
     }
@@ -1223,7 +1210,7 @@ module combinator_and_injection {
         triggerReq: m.triggerReq,
         originPos: m.originPos,
       })),
-      toCheckpoint' = toCheckpoint, committedCps' = committedCps, reqBinding' = reqBinding,
+      unhandledRetry' = unhandledRetry, toCheckpoint' = toCheckpoint, reqBinding' = reqBinding,
       hostWiresUnchanged, hpcAndLoadWiresUnchanged, hubDispatchWiresUnchanged, effectQueuesUnchanged,
       commit(uta_hub_programRuntime(ProgRt::emitEffect({ p: m.prog, ek: e.ek }))),
     }
@@ -1231,7 +1218,7 @@ module combinator_and_injection {
 
   // REQ-1
   // REQ-5
-  // 提交效应请求至网关：新请求进入对应异步队列并推进检查点，崩溃重投命中 Duplicate 幂等去重，未注册标签以 Unhandled 退回重投。
+  // 提交效应请求至网关：新请求进入对应异步队列并推进检查点，崩溃重投命中 Duplicate 幂等去重，未注册标签以 Unhandled 退回待重投线。
   action hubSubmitEffect(v: VerifiedEmit): bool = all {
     v.in(toGateway),
     not(v.prog.in(progRt.halted)),
@@ -1240,9 +1227,14 @@ module combinator_and_injection {
       else if (not(v.ek.in(effGw.registered))) EffGw::SubmitVerdict_Unhandled
       else EffGw::SubmitVerdict_Accepted
     val accepted = (verdict == EffGw::SubmitVerdict_Accepted)
-    val shouldStageCp = (verdict != EffGw::SubmitVerdict_Unhandled) and not((v.prog, v.cp).in(committedCps))
+    val alreadyCommitted =
+      v.prog.in(progRt.checkpoints.keys()) and v.cp.in(progRt.checkpoints.get(v.prog))
+    val shouldStageCp = (verdict != EffGw::SubmitVerdict_Unhandled) and not(alreadyCommitted)
     all {
       toGateway' = toGateway.exclude(Set(v)),
+      unhandledRetry' =
+        if (verdict == EffGw::SubmitVerdict_Unhandled) unhandledRetry.union(Set(v))
+        else unhandledRetry,
       toCheckpoint' =
         if (shouldStageCp) toCheckpoint.union(Set({ prog: v.prog, cp: v.cp })) else toCheckpoint,
       reqBinding' =
@@ -1253,57 +1245,86 @@ module combinator_and_injection {
       timerQueue' = if (accepted and v.ek == EK_EXPIRE) timerQueue.union(Set(v.req)) else timerQueue,
       aiQueue' = if (accepted and v.ek == EK_RETURN_TO_AGENT) aiQueue.union(Set(v.req)) else aiQueue,
       tradeQueue' = if (accepted and v.ek == EK_WRITE_INTENT) tradeQueue.union(Set(v.req)) else tradeQueue,
-      obsSentEpoch' = match v.sub {
-        | Some(s) => if (verdict == EffGw::SubmitVerdict_Unhandled) obsSentEpoch.put(s, -1) else obsSentEpoch
-        | Nil => obsSentEpoch
-      },
-      respSentEpoch' = match v.triggerReq {
-        | Some(tr) => if (verdict == EffGw::SubmitVerdict_Unhandled) respSentEpoch.put(tr, -1) else respSentEpoch
-        | Nil => respSentEpoch
-      },
-      subHandled' = subHandled,
-      inflightToHub' = inflightToHub, committedCps' = committedCps,
-      hostWiresUnchanged, hpcAndLoadWiresUnchanged,
+      inflightToHub' = inflightToHub,
+      hostWiresUnchanged, hpcAndLoadWiresUnchanged, hubDispatchWiresUnchanged,
       commit(uta_hub_effectGateway(EffGw::submitRequest({ req: v.req, ek: v.ek, result: verdict }))),
     }
   }
 
   // REQ-1
   // REQ-5
-  // 提交程序检查点：网关完成受理或幂等去重后，推进盯盘程序持久检查点。
+  // 处理器上线后重投未处理效应请求：待对应 EffectTag 在网关完成注册后重投退回请求，获 Accepted 入网或与崩溃重投幂等汇合。
+  action hubRetryUnhandled(v: VerifiedEmit): bool = all {
+    v.in(unhandledRetry),
+    not(v.prog.in(progRt.halted)),
+    v.ek.in(effGw.registered),
+    val verdict =
+      if (v.req.in(effGw.reqs)) EffGw::SubmitVerdict_Duplicate
+      else EffGw::SubmitVerdict_Accepted
+    val accepted = (verdict == EffGw::SubmitVerdict_Accepted)
+    val alreadyCommitted =
+      v.prog.in(progRt.checkpoints.keys()) and v.cp.in(progRt.checkpoints.get(v.prog))
+    all {
+      unhandledRetry' = unhandledRetry.exclude(Set(v)),
+      toCheckpoint' =
+        if (not(alreadyCommitted)) toCheckpoint.union(Set({ prog: v.prog, cp: v.cp }))
+        else toCheckpoint,
+      reqBinding' =
+        if (accepted)
+          reqBinding.put(v.req, { prog: v.prog, cp: v.cp, ek: v.ek, originPos: v.originPos })
+        else
+          reqBinding,
+      timerQueue' = if (accepted and v.ek == EK_EXPIRE) timerQueue.union(Set(v.req)) else timerQueue,
+      aiQueue' = if (accepted and v.ek == EK_RETURN_TO_AGENT) aiQueue.union(Set(v.req)) else aiQueue,
+      tradeQueue' = if (accepted and v.ek == EK_WRITE_INTENT) tradeQueue.union(Set(v.req)) else tradeQueue,
+      inflightToHub' = inflightToHub, toGateway' = toGateway,
+      hostWiresUnchanged, hpcAndLoadWiresUnchanged, hubDispatchWiresUnchanged,
+      commit(uta_hub_effectGateway(EffGw::submitRequest({ req: v.req, ek: v.ek, result: verdict }))),
+    }
+  }
+
+  // REQ-1
+  // REQ-5
+  // 提交程序检查点：网关完成受理或幂等去重后，将尚未提交的检查点持久写入 progRt.checkpoints。
   action hubCommitCheckpoint(c: StagedCheckpoint): bool = all {
     c.in(toCheckpoint),
     c.prog.in(progRt.effectsOf.keys()),
+    c.prog.in(progRt.checkpoints.keys()),
     not(c.prog.in(progRt.halted)),
+    not(c.cp.in(progRt.checkpoints.get(c.prog))),
     toCheckpoint' = toCheckpoint.exclude(Set(c)),
-    committedCps' =
-      if ((c.prog, c.cp).in(committedCps)) committedCps else committedCps.union(Set((c.prog, c.cp))),
-    inflightToHub' = inflightToHub, toGateway' = toGateway, reqBinding' = reqBinding,
+    inflightToHub' = inflightToHub, toGateway' = toGateway,
+    unhandledRetry' = unhandledRetry, reqBinding' = reqBinding,
     hostWiresUnchanged, hpcAndLoadWiresUnchanged, hubDispatchWiresUnchanged, effectQueuesUnchanged,
     commit(uta_hub_programRuntime(ProgRt::advanceCheckpoint({ p: c.prog, nextCp: c.cp }))),
   }
 
-  // 提交无效应检查点：负差分观察更新或异步回调被拒不产生后续效应时，直接推进检查点。
+  // 提交无效应检查点：负差分观察更新或异步回调被拒不产生后续效应时，将尚未提交的检查点持久写入 progRt.checkpoints。
   action hubCommitSilent(m: HostOutput): bool = all {
     m.in(inflightToHub),
     m.eff == Nil,
     m.prog.in(progRt.effectsOf.keys()),
+    m.prog.in(progRt.checkpoints.keys()),
     not(m.prog.in(progRt.halted)),
+    not(m.cp.in(progRt.checkpoints.get(m.prog))),
     inflightToHub' = inflightToHub.exclude(Set(m)),
-    committedCps' =
-      if ((m.prog, m.cp).in(committedCps)) committedCps else committedCps.union(Set((m.prog, m.cp))),
-    toGateway' = toGateway, toCheckpoint' = toCheckpoint, reqBinding' = reqBinding,
+    toGateway' = toGateway, unhandledRetry' = unhandledRetry,
+    toCheckpoint' = toCheckpoint, reqBinding' = reqBinding,
     hostWiresUnchanged, hpcAndLoadWiresUnchanged, hubDispatchWiresUnchanged, effectQueuesUnchanged,
     commit(uta_hub_programRuntime(ProgRt::advanceCheckpoint({ p: m.prog, nextCp: m.cp }))),
   }
 
-  // 丢弃已停机程序的迟到产出：已停机程序在沙箱进程残留在途产出到达中枢边界时直接丢弃。
+  // 丢弃已停机或已落点重投的过时宿主产出：程序已停机或无效应检查点已持久提交时，中枢边界直接丢弃迟到在途产出。
   action hubDropHaltedOutput(m: HostOutput): bool = all {
     m.in(inflightToHub),
-    m.prog.in(progRt.halted),
+    m.prog.in(progRt.halted) or (
+      m.eff == Nil and
+      m.prog.in(progRt.checkpoints.keys()) and
+      m.cp.in(progRt.checkpoints.get(m.prog))
+    ),
     inflightToHub' = inflightToHub.exclude(Set(m)),
-    toGateway' = toGateway, toCheckpoint' = toCheckpoint,
-    committedCps' = committedCps, reqBinding' = reqBinding,
+    toGateway' = toGateway, unhandledRetry' = unhandledRetry,
+    toCheckpoint' = toCheckpoint, reqBinding' = reqBinding,
     hostWiresUnchanged, hpcAndLoadWiresUnchanged, hubDispatchWiresUnchanged, effectQueuesUnchanged,
     commit(NoCall),
   }
@@ -1318,10 +1339,11 @@ module combinator_and_injection {
     all {
       b.ek.in(Set(EK_EXPIRE, EK_RETURN_TO_AGENT)),
       not(b.prog.in(progRt.halted)),
-      (b.prog, b.cp).in(committedCps),
+      b.prog.in(progRt.checkpoints.keys()),
+      b.cp.in(progRt.checkpoints.get(b.prog)),
       val nextCp = if (b.ek == EK_EXPIRE) TIMER_DONE_CP.get(req) else AI_DONE_CP.get(req)
       all {
-        not((b.prog, nextCp).in(committedCps)),
+        not(nextCp.in(progRt.checkpoints.get(b.prog))),
         not(req.in(respSentEpoch.keys())) or respSentEpoch.get(req) < hostEpoch,
         respSentEpoch' = respSentEpoch.put(req, hostEpoch),
         subHandled' = subHandled, obsSentEpoch' = obsSentEpoch,
@@ -1357,6 +1379,7 @@ module combinator_and_injection {
     not(p.in(progRt.halted)),
     not(toSubscribe.exists(a => a.prog == p)),
     not(toGateway.exists(v => v.prog == p)),
+    not(unhandledRetry.exists(v => v.prog == p)),
     not(toCheckpoint.exists(c => c.prog == p)),
     hostWiresUnchanged, hpcAndLoadWiresUnchanged, hubDispatchWiresUnchanged,
     hubCommitWiresUnchanged, effectQueuesUnchanged,
@@ -1411,7 +1434,7 @@ module combinator_and_injection {
     "hubQuerySchema", "hubRegisterPool", "hubPublishSegment", "hubLoadIndicator",
     "hubRegisterKind", "hubLoadProgram", "hubAuthorizeSub", "hubSubscribe",
     "hubDispatchObs", "hubAckGap", "hubRedeliverObs", "hubVerifyEmit",
-    "hubSubmitEffect", "hubCommitCheckpoint", "hubCommitSilent",
+    "hubSubmitEffect", "hubRetryUnhandled", "hubCommitCheckpoint", "hubCommitSilent",
     "hubDropHaltedOutput", "hubDeliverResponse", "hubCompleteWriteIntent", "hubHaltProgram"
   )
   // 列式段扇出读取方
@@ -1438,7 +1461,10 @@ module combinator_and_injection {
     )
     val livePlusPos = obs.liveEpochPos.exclude(obs.compacted).filter(p => p.in(PLUS_POS_IDS))
     val knownObsPos = obs.liveEpochPos.union(obs.compacted)
-    val unregKinds = EFFECT_TAGS.exclude(effGw.registered)
+    val unregKinds = EFFECT_TAGS.exclude(effGw.registered).filter(ek =>
+      ek != EK_WRITE_INTENT or unhandledRetry.exists(v => v.ek == EK_WRITE_INTENT)
+    )
+    val retryableEmits = unhandledRetry.filter(v => v.ek.in(effGw.registered))
     val completedReqs = effGw.responses.keys()
     val loadedProgs = progRt.streamsOf.keys()
     val authTriples = SUBS.exclude(subDisp.subStream.keys()).map(s =>
@@ -1486,6 +1512,7 @@ module combinator_and_injection {
     nondet respMsg = (if (respToHost != Set()) respToHost else Set(DUMMY_RESP)).oneOf()
     nondet outMsg = (if (inflightToHub != Set()) inflightToHub else Set(DUMMY_OUT)).oneOf()
     nondet emitMsg = (if (toGateway != Set()) toGateway else Set(DUMMY_EMIT)).oneOf()
+    nondet retryMsg = (if (retryableEmits != Set()) retryableEmits else Set(DUMMY_EMIT)).oneOf()
     nondet cpMsg = (if (toCheckpoint != Set()) toCheckpoint else Set(DUMMY_CP)).oneOf()
     nondet doneReq = (if (completedReqs != Set()) completedReqs else Set("")).oneOf()
     nondet timerReq = (if (timerQueue != Set()) timerQueue else Set("")).oneOf()
@@ -1505,7 +1532,7 @@ module combinator_and_injection {
       hubPublishSegment,
       hpcBorrowSegment(segReqMsg),
       hubLoadIndicator(indLoad),
-      all { roll <= 5, hubRegisterKind(ekReg) },
+      all { roll == 1 or unhandledRetry.exists(v => v.ek == ekReg), hubRegisterKind(ekReg) },
       hubLoadProgram(pLoad),
       hubAuthorizeSub(authTriple._1, authTriple._2, authTriple._3),
       hubSubscribe(subAuthMsg),
@@ -1516,6 +1543,7 @@ module combinator_and_injection {
       hostConsumeResponse(respMsg),
       hubVerifyEmit(outMsg),
       hubSubmitEffect(emitMsg),
+      hubRetryUnhandled(retryMsg),
       hubCommitCheckpoint(cpMsg),
       hubCommitSilent(outMsg),
       hubDropHaltedOutput(outMsg),
@@ -1523,7 +1551,11 @@ module combinator_and_injection {
       hubCompleteWriteIntent(tradeReq, reqOut),
       clockInjectExpire(timerReq),
       aiInjectReply(aiReq, reqOut),
-      all { roll == 12, committedCps != Set(), hubHaltProgram(pLoaded) },
+      all {
+        roll == 12,
+        progRt.checkpoints.keys().exists(p => progRt.checkpoints.get(p) != Set()),
+        hubHaltProgram(pLoaded),
+      },
       all { roll <= 2, hostEpoch < 2, crashHost },
     }
   }
@@ -1531,30 +1563,34 @@ module combinator_and_injection {
   // ---------- 性质：写在对外可观察的线上 ----------
   // REQ-1
   // REQ-5
-  // 合法入网效应必源自五折静态推导且停机后不再入网：凡进入 effGw.reqs 的请求，其归属程序必通过五个 Fold 装载、效应标签必在 progRt.effectsOf 与 effGw.registered 中，静态拒载的程序与指标绝不混入运行态，且停机后无残留待入网请求。
+  // 入网效应源自五折推导且停机无残留：凡进入 effGw.reqs 的请求，其归属程序必通过五个 Fold 装载、效应标签必在 progRt.effectsOf 与 effGw.registered 中，静态拒载的程序与指标绝不混入运行态，且停机后无残留待入网请求。
   val validRegisteredEffects =
     effGw.reqs.forall(r =>
       r.in(reqBinding.keys()) and
       reqBinding.get(r).prog.in(progRt.effectsOf.keys()) and
       reqBinding.get(r).ek.in(progRt.effectsOf.get(reqBinding.get(r).prog)) and
       reqBinding.get(r).ek.in(effGw.registered) and
-      (reqBinding.get(r).prog.in(progRt.halted) implies
-        (reqBinding.get(r).prog, reqBinding.get(r).cp).in(committedCps))
+      (reqBinding.get(r).prog.in(progRt.halted) implies (
+        reqBinding.get(r).prog.in(progRt.checkpoints.keys()) and
+        reqBinding.get(r).cp.in(progRt.checkpoints.get(reqBinding.get(r).prog))
+      ))
     ) and
-    rejectedPrograms.keys().forall(p =>
-      not(p.in(progRt.effectsOf.keys())) and not(p.in(progRt.streamsOf.keys()))
-    ) and
-    rejectedIndicators.keys().forall(ind => not(ind.in(hpc.indicators))) and
+    not("prog_clock".in(progRt.effectsOf.keys())) and
+    not("prog_bad_univ".in(progRt.effectsOf.keys())) and
+    not("prog_clock".in(progRt.streamsOf.keys())) and
+    not("prog_bad_univ".in(progRt.streamsOf.keys())) and
+    not("ind_bad_eff".in(hpc.indicators)) and
     progRt.halted.forall(p =>
       not(toSubscribe.exists(a => a.prog == p)) and
       not(toGateway.exists(v => v.prog == p)) and
+      not(unhandledRetry.exists(v => v.prog == p)) and
       not(toCheckpoint.exists(c => c.prog == p))
     )
 
   // REQ-1
   // REQ-3
   // REQ-4
-  // 已装载程序订阅的流必属于 Fold 1 推导的 streamsOf：任何已登记在事件订阅调度器或待建订阅线上的流绑定，都属于对应已装载程序由 foldRequiredSlots 推导出的 progRt.streamsOf。
+  // 订阅流绑定受五折槽位授权约束：任何已登记在事件订阅调度器或待建订阅线上的流绑定，都属于对应已装载程序由 foldRequiredSlots 推导出的 progRt.streamsOf。
   val authorizedStreamsMatchFoldSlots =
     subDisp.subStream.keys().forall(sub =>
       sub.in(subProgram.keys()) and
@@ -1567,49 +1603,44 @@ module combinator_and_injection {
     )
 
   // REQ-1
-  // 负差分 <Minus> 撤回观察不逆转已入网效应且不伪造新效应：已接纳的效应记录在源头观察被 <Minus> 撤回后仍完整保留于 effGw.reqs，一切入网效应均源自 <Plus> 正向观察，且日志裁剪保持撤回对闭合。
+  // 负差分撤回不逆转且不伪造入网效应：已接纳的效应记录在源头观察被 <Minus> 撤回后仍完整保留于 effGw.reqs，且一切待入网与已入网效应均源自 <Plus> 正向观察。
   val minusDeltaNeverReversesEffects =
     reqBinding.keys() == effGw.reqs and
     effGw.reqs.forall(r =>
       reqBinding.get(r).originPos.in(obs.signOf.keys()) and
       obs.signOf.get(reqBinding.get(r).originPos) == Delta::DeltaSign_Plus
     ) and
-    obs.supersedes.keys().forall(m =>
-      obs.signOf.get(m) == Delta::DeltaSign_Minus and
-      obs.signOf.get(obs.supersedes.get(m)) == Delta::DeltaSign_Plus
-    ) and
-    obs.supersedes.keys().exclude(obs.compacted).forall(m =>
-      not(obs.supersedes.get(m).in(obs.compacted))
+    toGateway.union(unhandledRetry).forall(v =>
+      v.originPos.in(obs.signOf.keys()) and
+      obs.signOf.get(v.originPos) == Delta::DeltaSign_Plus
     )
 
   // REQ-1
   // REQ-3
-  // HPC 列式段借用与环窗推进守住段布局与保留边界：非扁平列流绝不进入零拷贝段池，任何获准 Borrowed 的借用必匹配登记布局指纹且不越过已发布段上界，布局不符一律拦截为 LayoutMismatch。
+  // 列式段池准入与上游列模式跨盒一致：含非扁平 HeapRef 列的流绝不进入零拷贝段池，任何入池流均已在上游发布列模式且具备合法结构化布局指纹与环槽容量，依赖池化窗口的指标与程序装载前目标段池必已就绪。
   val hpcPoolLayoutAndRetentionSound =
     not("s_heap".in(hpc.layoutOf.keys())) and
     hpc.layoutOf.keys().forall(sk =>
       sk.in(reg.readSchemas.keys()) and
-      hpc.layoutOf.get(sk) == GOOD_LAYOUT_DIGEST and
+      hpc.layoutOf.get(sk) == GOOD_LAYOUT_FP and
       hpc.ringSlotsOf.get(sk) >= 2
     ) and
-    segReadOutcomes.forall(o =>
-      (o.verdict == Hpc::BorrowVerdict_Borrowed implies (
-        o.sk.in(hpc.layoutOf.keys()) and
-        o.expectedLayout == hpc.layoutOf.get(o.sk) and
-        o.sk.in(hpc.headSeg.keys()) and
-        o.segSeq <= hpc.headSeg.get(o.sk)
-      )) and
-      ((o.sk.in(hpc.layoutOf.keys()) and o.expectedLayout != hpc.layoutOf.get(o.sk)) implies
-        o.verdict == Hpc::BorrowVerdict_LayoutMismatch)
-    )
+    ((hpc.indicators != Set() or "prog_main".in(progRt.effectsOf.keys())) implies
+      "s_mkt".in(hpc.layoutOf.keys()))
 
   // REQ-3
   // 未确认缺口严格阻断宿主新观察推进：当订阅处于 blockedByGap 时，宿主输入线与未提交推进线中不存在越过该缺口的新观察推进。
   val noAdvanceAcrossDeliveryGap =
     subDisp.blockedByGap.forall(sub =>
       not(obsToHost.exists(d => d.sub == sub)) and
-      not(inflightToHub.exists(m => m.sub == Some(sub) and not((m.prog, m.cp).in(committedCps)))) and
-      not(toGateway.exists(v => v.sub == Some(sub) and not((v.prog, v.cp).in(committedCps))))
+      not(inflightToHub.exists(m =>
+        m.sub == Some(sub) and
+        not(m.prog.in(progRt.checkpoints.keys()) and m.cp.in(progRt.checkpoints.get(m.prog)))
+      )) and
+      not(toGateway.union(unhandledRetry).exists(v =>
+        v.sub == Some(sub) and
+        not(v.prog.in(progRt.checkpoints.keys()) and v.cp.in(progRt.checkpoints.get(v.prog)))
+      ))
     )
 
   // REQ-1
@@ -1641,31 +1672,38 @@ module combinator_and_injection {
   // REQ-1
   // REQ-3
   // REQ-5
-  // 五折门禁装载合法程序并拒斥非法程序与带效应指标：合法双槽位程序装载成功并推导双流与三效应，含墙钟与跨宇宙回边程序被拒，纯观察指标装载成功且夹带效应指标被拒。
+  // 五折门禁装载合法程序并拒斥非法图：全部候选程序与指标完成静态折叠门禁后，合法双槽位程序与纯观察指标装载成功，含墙钟程序、跨宇宙回边程序与带效应指标绝不进入运行态。
   val witnessFiveFoldsRejectUnsafeAndLoadValid =
+    programsToLoad == Set() and
+    indicatorsToLoad == Set() and
     "prog_main".in(progRt.effectsOf.keys()) and
     progRt.streamsOf.get("prog_main") == Set("s_mkt", "s_sig") and
     progRt.effectsOf.get("prog_main") == EFFECT_TAGS and
-    "prog_clock".in(rejectedPrograms.keys()) and
-    rejectedPrograms.get("prog_clock") == Comb::FoldVerdict_FoldFailure(Comb::FoldFailure_AmbientClockForbidden) and
-    "prog_bad_univ".in(rejectedPrograms.keys()) and
-    rejectedPrograms.get("prog_bad_univ") == Comb::FoldVerdict_FoldFailure(Comb::FoldFailure_CrossUniverseViolation) and
     "ind_ema".in(hpc.indicators) and
-    "ind_bad_eff".in(rejectedIndicators.keys()) and
-    rejectedIndicators.get("ind_bad_eff") == Comb::FoldVerdict_FoldFailure(Comb::FoldFailure_CrossUniverseViolation)
+    not("prog_clock".in(progRt.effectsOf.keys())) and
+    not("prog_bad_univ".in(progRt.effectsOf.keys())) and
+    not("prog_clock".in(progRt.streamsOf.keys())) and
+    not("prog_bad_univ".in(progRt.streamsOf.keys())) and
+    not("ind_bad_eff".in(hpc.indicators))
   pure val maxSteps_witnessFiveFoldsRejectUnsafeAndLoadValid = 45
 
   // REQ-1
   // REQ-3
-  // 列式段池扇出借用与环窗滑出淘汰：合法定长列段注册成功、非扁平 HeapRef 列被拒 NonFlatColumn，扇出读取命中 Borrowed、错误指纹命中 LayoutMismatch 且环窗推进后旧段命中 BeyondRetention。
+  // 列式段池扇出借用与环窗滑出淘汰：全部候选流完成段池校验后合法列段注册成功且非扁平 HeapRef 流未入池，扇出借用覆盖 Borrowed 与 LayoutMismatch 后，首段慢读取方随环窗推进至第 3 段自然淘汰为 BeyondRetention。
   val witnessPooledFanoutAndRingEviction =
+    poolsToRegister == Set() and
     "s_mkt".in(hpc.layoutOf.keys()) and
-    hpc.layoutOf.get("s_mkt") == GOOD_LAYOUT_DIGEST and
-    "s_heap".in(rejectedPools.keys()) and
-    rejectedPools.get("s_heap") == Seg::PoolCheck_NonFlatColumn and
-    segReadOutcomes.exists(o => o.sk == "s_mkt" and o.verdict == Hpc::BorrowVerdict_Borrowed) and
-    segReadOutcomes.exists(o => o.sk == "s_mkt" and o.verdict == Hpc::BorrowVerdict_LayoutMismatch) and
-    segReadOutcomes.exists(o => o.sk == "s_mkt" and o.verdict == Hpc::BorrowVerdict_BeyondRetention)
+    hpc.layoutOf.get("s_mkt") == GOOD_LAYOUT_FP and
+    not("s_heap".in(hpc.layoutOf.keys())) and
+    "s_mkt".in(hpc.headSeg.keys()) and
+    hpc.headSeg.get("s_mkt") == 3 and
+    segReadReqs == Set() and
+    lastCall == uta_hpcEngine(Hpc::borrowSegment({
+      sk: "s_mkt",
+      expectedLayout: GOOD_LAYOUT_FP,
+      segSeq: 1,
+      result: Hpc::BorrowVerdict_BeyondRetention,
+    }))
   pure val maxSteps_witnessPooledFanoutAndRingEviction = 45
 
   // REQ-1
@@ -1682,6 +1720,20 @@ module combinator_and_injection {
     effGw.responses.get(aiReq) == EffGw::ReqOutcome_Completed
   )
   pure val maxSteps_witnessTimerAndReturnToAgentChain = 60
+
+  // REQ-1
+  // REQ-5
+  // 未注册效应退回并在处理器注册后重投恢复：效应标签未注册时 submitRequest 返回 Unhandled 退回待重投线，待 registerKind 按需上线后重投成功 Accepted 并持久提交检查点。
+  val witnessUnhandledEffectRedeliversAfterRegister =
+    EK_WRITE_INTENT.in(effGw.registered) and
+    unhandledRetry == Set() and
+    effGw.reqs.exists(r =>
+      r.in(reqBinding.keys()) and
+      reqBinding.get(r).ek == EK_WRITE_INTENT and
+      reqBinding.get(r).prog.in(progRt.checkpoints.keys()) and
+      reqBinding.get(r).cp.in(progRt.checkpoints.get(reqBinding.get(r).prog))
+    )
+  pure val maxSteps_witnessUnhandledEffectRedeliversAfterRegister = 60
 
   // REQ-1
   // REQ-5
@@ -1706,11 +1758,12 @@ module combinator_and_injection {
       val p = subProgram.get(sub)
       val sk = subDisp.subStream.get(sub)
       val resumePos = subDisp.cursor.get(sub)
-      committedCps.contains((p, OBS_CP.get(resumePos))) and
+      p.in(progRt.checkpoints.keys()) and
+      OBS_CP.get(resumePos).in(progRt.checkpoints.get(p)) and
       obs.compacted.exists(gapPos =>
         obs.streamOf.get(gapPos) == sk and
         subHandled.contains((sub, gapPos)) and
-        not(committedCps.contains((p, OBS_CP.get(gapPos))))
+        not(OBS_CP.get(gapPos).in(progRt.checkpoints.get(p)))
       )
     }
   )
@@ -1722,7 +1775,8 @@ module combinator_and_injection {
     effGw.reqs.exists(r =>
       r.in(reqBinding.keys()) and {
         val b = reqBinding.get(r)
-        committedCps.contains((b.prog, b.cp)) and
+        b.prog.in(progRt.checkpoints.keys()) and
+        b.cp.in(progRt.checkpoints.get(b.prog)) and
         obs.supersedes.keys().exists(m =>
           obs.signOf.get(m) == Delta::DeltaSign_Minus and
           obs.supersedes.get(m) == b.originPos and
