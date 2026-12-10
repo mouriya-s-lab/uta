@@ -275,7 +275,7 @@
     {
       "source": "uta",
       "target": "providers",
-      "title": "订阅行情并执行外部写"
+      "title": "订阅行情、查询并提交外部写"
     },
     {
       "source": "uta.codemodeCli",
@@ -284,38 +284,18 @@
     },
     {
       "source": "uta.codemodeCli",
-      "target": "uta.hub.approvalGate",
-      "title": "提交审批与修订"
-    },
-    {
-      "source": "uta.codemodeCli",
       "target": "uta.hub.effectGateway",
-      "title": "提交写意图与请求"
+      "title": "提交写意图、审批与控制指令"
     },
     {
       "source": "uta.codemodeCli",
       "target": "uta.hub.integrationRegistry",
-      "title": "读取能力投影并配置映射"
-    },
-    {
-      "source": "uta.codemodeCli",
-      "target": "uta.hub.observationIngress",
-      "title": "配置日志保留与裁剪"
-    },
-    {
-      "source": "uta.codemodeCli",
-      "target": "uta.hub.programRuntime",
-      "title": "装载与管理盯盘程序"
+      "title": "读取在线能力投影"
     },
     {
       "source": "uta.codemodeCli",
       "target": "uta.hub.readCoordinator",
       "title": "查询观察与按需读"
-    },
-    {
-      "source": "uta.codemodeCli",
-      "target": "uta.hub.writeBoundary",
-      "title": "放弃等待或触发结果核查"
     },
     {
       "source": "uta.hpcEngine",
@@ -385,12 +365,27 @@
     {
       "source": "uta.hub.effectGateway",
       "target": "uta.hub.approvalGate",
-      "title": "转交写意图进行审批"
+      "title": "转交写意图与审批操作"
     },
     {
       "source": "uta.hub.effectGateway",
-      "target": "uta.hub.readCoordinator",
-      "title": "分派按需只读请求"
+      "target": "uta.hub.integrationRegistry",
+      "title": "应用接入与映射配置"
+    },
+    {
+      "source": "uta.hub.effectGateway",
+      "target": "uta.hub.observationIngress",
+      "title": "应用日志保留策略"
+    },
+    {
+      "source": "uta.hub.effectGateway",
+      "target": "uta.hub.programRuntime",
+      "title": "管理盯盘程序装载与启停"
+    },
+    {
+      "source": "uta.hub.effectGateway",
+      "target": "uta.hub.writeBoundary",
+      "title": "触发结果核查与人工干预"
     },
     {
       "source": "uta.hub.effectGateway",
@@ -426,6 +421,11 @@
       "source": "uta.hub.programRuntime",
       "target": "uta.hub.observationIngress",
       "title": "写入派生观察"
+    },
+    {
+      "source": "uta.hub.programRuntime",
+      "target": "uta.hub.readCoordinator",
+      "title": "发起按需只读查询"
     },
     {
       "source": "uta.hub.programRuntime",

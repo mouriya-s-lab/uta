@@ -59,7 +59,7 @@ model {
       }
 
       effectGateway = component '效应请求路由' {
-        description '受理下游与程序提交的各类效应请求，分派至审批或只读查询并转发执行进展'
+        description '统一受理下游与程序提交的写意图、审批及运维控制请求，分派至对应处理块并转发执行进展'
         metadata {
           group '效应宇宙'
         }
@@ -163,7 +163,7 @@ model {
   openalice -> uta '以命令查询并提交意图'
   uta -> openalice '推送信号与执行进展'
   autoquant -> uta '订阅原始与指标数据源'
-  uta -> providers '订阅行情并执行外部写'
+  uta -> providers '订阅行情、查询并提交外部写'
 
   // L2 UTA 容器层关系
   operator -> uta.codemodeCli '执行审批与运维配置'
@@ -211,18 +211,18 @@ model {
   uta.subscriptionGateway -> uta.hub.subscriptionDispatcher '注册订阅并确认消费进度'
 
   uta.codemodeCli -> uta.hub.readCoordinator '查询观察与按需读'
-  uta.codemodeCli -> uta.hub.effectGateway '提交写意图与请求'
-  uta.codemodeCli -> uta.hub.approvalGate '提交审批与修订'
-  uta.codemodeCli -> uta.hub.writeBoundary '放弃等待或触发结果核查'
-  uta.codemodeCli -> uta.hub.observationIngress '配置日志保留与裁剪'
-  uta.codemodeCli -> uta.hub.integrationRegistry '读取能力投影并配置映射'
-  uta.codemodeCli -> uta.hub.programRuntime '装载与管理盯盘程序'
+  uta.codemodeCli -> uta.hub.integrationRegistry '读取在线能力投影'
+  uta.codemodeCli -> uta.hub.effectGateway '提交写意图、审批与控制指令'
 
   uta.hub.subscriptionDispatcher -> uta.hub.programRuntime '分发订阅观察事件'
+  uta.hub.programRuntime -> uta.hub.readCoordinator '发起按需只读查询'
   uta.hub.programRuntime -> uta.hub.observationIngress '写入派生观察'
   uta.hub.programRuntime -> uta.hub.effectGateway '提交受控效应请求'
-  uta.hub.effectGateway -> uta.hub.approvalGate '转交写意图进行审批'
-  uta.hub.effectGateway -> uta.hub.readCoordinator '分派按需只读请求'
+  uta.hub.effectGateway -> uta.hub.approvalGate '转交写意图与审批操作'
+  uta.hub.effectGateway -> uta.hub.writeBoundary '触发结果核查与人工干预'
+  uta.hub.effectGateway -> uta.hub.integrationRegistry '应用接入与映射配置'
+  uta.hub.effectGateway -> uta.hub.programRuntime '管理盯盘程序装载与启停'
+  uta.hub.effectGateway -> uta.hub.observationIngress '应用日志保留策略'
   uta.hub.readCoordinator -> uta.hub.observationIngress '归档按需读得的观察'
   uta.hub.approvalGate -> uta.hub.integrationRegistry '核查上游在线能力'
   uta.hub.approvalGate -> uta.hub.writeBoundary '移交获批写意图'
@@ -231,7 +231,7 @@ model {
 
 deployment {
   machine utaMachine 'UTA 主机' {
-    description '运行 UTA 全部本地组件的单台主机，共享本地操作系统与内存空间'
+    description '运行 UTA 全部本地容器与数据存储的单台主机，各进程域彼此隔离，受控数据经只读共享内存页传递'
 
     trustZone coreZone '核心宿主域' {
       description '运行中枢引擎、双日志存储与下游无状态入口的受信任进程域'
