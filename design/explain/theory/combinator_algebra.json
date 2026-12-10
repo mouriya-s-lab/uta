@@ -1,0 +1,264 @@
+{
+  "schema": 1,
+  "carrier": "vdm",
+  "module": "combinator_algebra",
+  "items": {
+    "fn:foldClockless": {
+      "version": "sha256:854e88c174cb2c88",
+      "title": "第二折：无环境墙钟校验",
+      "summary": "递归检查整棵组合子图是否完全不含 AmbientClockNode，确保计算不隐式依赖宿主系统时间。"
+    },
+    "fn:foldDeclaredEffects": {
+      "version": "sha256:25b582fe320f7bc5",
+      "title": "折叠推导声明效应集",
+      "summary": "自底向上收集组合子图中所有条件发射节点与完成续接节点声明的全部 EffectTag 集合。",
+      "description": "为纯观察程序精确给出空集合，为带副作用或定时器链的程序给出完整效应清单，供审批门禁与效应网关执行权限核验。"
+    },
+    "fn:foldFieldsOk": {
+      "version": "sha256:a735bf95a4de78a7",
+      "title": "第一折：字段与扁平列校验",
+      "summary": "递归校验图中每个字段读取与池化窗口节点引用的槽位和字段均存在于编译环境、类型匹配且为扁平定长列。"
+    },
+    "fn:foldPoolOk": {
+      "version": "sha256:209d7b243f140d54",
+      "title": "第五折：池化窗口容量校验",
+      "summary": "递归验证所有池化窗口节点请求的回溯行数均已配置对应段池且不超过该槽位的最大保留行数。"
+    },
+    "fn:foldRequiredSlots": {
+      "version": "sha256:d65bbc1ff824da4d",
+      "title": "折叠推导所需输入槽位",
+      "summary": "自底向上收集组合子图从根节点可达的全部字段读取与池化窗口节点所依赖的输入槽位编号集合。",
+      "description": "供中枢订阅分发与运行期装配使用，精准确定一个组合子程序在启动前必须挂接哪些只读数据源槽位。"
+    },
+    "fn:foldSort": {
+      "version": "sha256:f4c6b6c00e12c41d",
+      "title": "第四折：静态值分类推导",
+      "summary": "自底向上推导每个节点的静态值分类（数值、布尔、序列或动作），遇到输入输出类型不匹配时返回空值（nil）。",
+      "description": "规则包括：字段读取产数值、池化窗口产序列、归约将序列转数值、算术将双数值转数值、比较将双数值转布尔、条件发射要求布尔守卫与非动作依据并产动作、完成续接要求前置动作并延续动作。"
+    },
+    "fn:foldUniverseOk": {
+      "version": "sha256:566812582f5a0ed8",
+      "title": "第三折：双宇宙单向边校验",
+      "summary": "递归验证观察节点绝不依赖效应节点、条件发射节点仅消费观察节点、完成续接节点仅承接效应节点。",
+      "description": "在静态阶段封死效应回流观察的反向边，确保外部副作用无法潜入行情指标或条件求值过程。"
+    },
+    "fn:isTopoDagFrom": {
+      "version": "sha256:ebc3b14802c0522f",
+      "title": "根节点拓扑无环判定",
+      "summary": "校验原始组合子表达式非空、包含指定根节点，且所有边均指向已存在且编号严格更小的子节点。"
+    },
+    "fn:law_ambientClockAlwaysRejected": {
+      "version": "sha256:a1ae546a5998241c",
+      "title": "定律：含环境墙钟节点恒被拒绝",
+      "summary": "组合子图中只要混入环境墙钟节点，五折静态校验必然返回禁止使用环境墙钟。",
+      "description": "即使槽位、字段与拓扑结构均合法，只要表达式引用了 AmbientClockNode，runFiveFolds 恒将其拦截在无墙钟折叠阶段并返回 AmbientClockForbidden。"
+    },
+    "fn:law_effToObsBackEdgeRejected": {
+      "version": "sha256:56ab4e435ac7457b",
+      "title": "定律：效应回流观察的反向边恒被拒绝",
+      "summary": "一旦观察宇宙节点尝试读取效应宇宙节点的输出，五折静态校验必然返回违反双宇宙单向边界。",
+      "description": "构造比较节点读取 WhenEmitNode 输出的跨宇宙反向边，验证 runFiveFolds 恒返回 CrossUniverseViolation，守住只允许观察流向效应、禁止效应回流观察的单向门禁。"
+    },
+    "fn:law_obsIndicatorRejectsEffects": {
+      "version": "sha256:b74711ee845c2c53",
+      "title": "定律：纯指标入口必拒带效应程序",
+      "summary": "能通过通用五折校验的合法效应程序，若试图作为纯观察指标提交，必被纯指标校验以违反双宇宙单向边界拒绝。",
+      "description": "构造合法的 WhenEmitNode 效应图，验证其可通过通用 runFiveFolds，但提交给 runObsIndicatorFolds 时恒被拒为 CrossUniverseViolation，确保只读指标通道绝不偷渡副作用。"
+    },
+    "fn:law_obsUniverseHasZeroEffects": {
+      "version": "sha256:72aa504cae21f151",
+      "title": "定律：纯观察图零效应且通过指标校验",
+      "summary": "仅由字段读取、池化窗口、归约、算术与比较构成的合法观察图，对任意算子组合均恒满足零效应并通过纯指标校验。",
+      "description": "遍历所有 ReduceOp、MathOp、CmpOp 组合构造完整 5 节点观察图，验证图中每个节点都通过双宇宙校验、产出非动作值分类、声明效应集合为空，且均通过 runObsIndicatorFolds。"
+    },
+    "fn:law_timerChainDerivesExactEffects": {
+      "version": "sha256:21f6d19277c5a948",
+      "title": "定律：条件发射与续接链精确推导效应集",
+      "summary": "由条件发射节点与完成续接节点构成的合法动作链可通过五折校验，且静态推导出的效应集与槽位集精确无遗漏。",
+      "description": "对任意两项效应标签 t1、t2（如定时器到期与后续写意向或回报智能体），由 WhenEmitNode 与 ChainOnDoneNode 串联的合法 DAG 通过 runFiveFolds，且 foldDeclaredEffects 精确等于 {t1, t2}、foldRequiredSlots 精确等于 {0}。"
+    },
+    "fn:nodeChildren": {
+      "version": "sha256:d559e57b35e757c2",
+      "title": "提取子节点编号集合",
+      "summary": "返回任意单个组合子节点直接依赖的下级节点编号集合，用于拓扑序校验与递归折叠。"
+    },
+    "fn:nodeIntrinsicUniverse": {
+      "version": "sha256:2721c0b4852a8cd6",
+      "title": "节点固有宇宙归属",
+      "summary": "判定单个组合子节点本身隶属于效应宇宙（条件发射与完成续接）还是观察宇宙（其余节点）。"
+    },
+    "fn:runFiveFolds": {
+      "version": "sha256:b3c3c7d36ecfdebc",
+      "title": "执行五折静态总校验",
+      "summary": "按拓扑无环、字段扁平性、无环境墙钟、双宇宙单向边、静态值分类与池化容量的固定顺序执行完整静态校验。",
+      "description": "任一关卡失败即短路返回对应的 FoldFailure 拒绝原因，仅当六项结构与语义约束全部满足时才返回 FoldPassed，作为一切 AI 生成组合子程序进入运行期前的统一准入门禁。"
+    },
+    "fn:runObsIndicatorFolds": {
+      "version": "sha256:a970afe41160534c",
+      "title": "纯观察指标专项校验",
+      "summary": "在通过五折静态校验的基础上，进一步强制要求根节点属于观察宇宙且声明效应集为空，专用于一级/二级指标程序。",
+      "description": "面向仅产出只读行情指标与信号的程序，在 runFiveFolds 通过后追加零效应与观察宇宙根约束；凡夹带任何副作用或以效应节点为根的图，均返回 CrossUniverseViolation 予以拒绝。"
+    },
+    "module": {
+      "version": "sha256:8447ab20fe5b6363",
+      "title": "组合子值树与五折静态校验代数",
+      "summary": "定义防越界 AI 策略程序的组合子有向无环图、观察/效应双宇宙单向门禁以及五个静态折叠校验纯值代数。",
+      "description": "面向 AI 自动生成的交易盯盘与触发程序，本理论将程序限制为全局拓扑有序的组合子值树，并通过五道静态折叠（字段与扁平列校验、禁止环境墙钟、观察与效应双宇宙单向边、静态值分类检查、池化窗口容量校验）在运行前锁死所有边界，同时精确推导程序所需的输入槽位与全部声明效应集。定时器、条件触发与链式动作均作为效应组合子的统一特例表达。"
+    },
+    "type:AmbientClockNode": {
+      "version": "sha256:0362bae3f5f3fc01",
+      "title": "环境墙钟节点（禁入标记）",
+      "summary": "显式表征读取宿主系统环境墙钟时间的不确定性节点，在静态时钟检查中恒被禁止。",
+      "description": "为了保证 AI 策略程序的确定性回放与可验证性，时间推进只能经由显式事件流或声明式定时器效应进入，任何包含 AmbientClockNode 的组合子图都会在五折校验阶段被直接拒绝。"
+    },
+    "type:BinMathNode": {
+      "version": "sha256:e843f359bbadcf0a",
+      "title": "二元算术节点",
+      "summary": "对左右两个数值型观察子节点执行加、减或乘运算并输出新数值的观察节点。"
+    },
+    "type:ChainOnDoneNode": {
+      "version": "sha256:8ee24782c8e3ad5a",
+      "title": "完成续接效应节点",
+      "summary": "在前置动作完成后顺序串接下一个声明效应的效应宇宙节点，用于表达定时器回调或分步动作链。",
+      "description": "前置节点（prevAction）必须同属效应宇宙且为动作型，节点自身保持动作型并将 nextTag 并入静态声明效应集合，从类型层面约束异步续接不污染观察计算。"
+    },
+    "type:CmpOp": {
+      "version": "sha256:b940d6a8784219ec",
+      "title": "二元比较算子",
+      "summary": "对两个数值型观察子节点执行大小或相等比较、产出布尔条件的算子。",
+      "quotes": {
+        "Gt": "大于",
+        "Lt": "小于",
+        "Eq": "等于"
+      }
+    },
+    "type:CombExpr": {
+      "version": "sha256:f16c83ba95b8676e",
+      "title": "组合子表达式映射",
+      "summary": "以自然数节点编号索引组合子节点的原始图结构，尚未经过拓扑无环与边界校验。"
+    },
+    "type:CombNode": {
+      "version": "sha256:2288c52e3dc834bc",
+      "title": "组合子节点联合类型",
+      "summary": "涵盖观察计算、禁止墙钟标记与效应编排全部 8 种组合子节点的封闭代数和类型。"
+    },
+    "type:CompareNode": {
+      "version": "sha256:2955e1a2c016a96c",
+      "title": "二元比较节点",
+      "summary": "比较左右两个数值型观察子节点的大小或相等关系、产出布尔触发条件的观察节点。"
+    },
+    "type:CompileEnv": {
+      "version": "sha256:df277cf7b0bbd2f5",
+      "title": "组合子静态编译环境",
+      "summary": "提供各输入槽位的物理列模式（slotSchemas）与 HPC 段池最大窗口行数（poolMaxRows），作为五折校验的外部上下文。"
+    },
+    "type:EffectTag": {
+      "version": "sha256:bc39b277e0779f37",
+      "title": "声明效应标签",
+      "summary": "枚举组合子程序可能向外界发射的副作用类别，涵盖定时到期、一次性读取、回报智能体、写意向与扩展效应。",
+      "description": "静态折叠会自底向上收集组合子图中所有节点声明的 EffectTag，在程序进入运行期前即可完整审计其权限边界，同时统一支撑定时器到期与回调续接等时点注入场景。",
+      "quotes": {
+        "ExpireTimer": "定时器到期触发",
+        "ReadOnce": "一次性读取观测",
+        "ReturnToAgent": "回传结果给智能体",
+        "WriteIntent": "发出写交易意向"
+      }
+    },
+    "type:ExtEffect": {
+      "version": "sha256:26d869bd0440c2bc",
+      "title": "扩展效应标识",
+      "summary": "以自然数编码表示中枢内置枚举之外的可扩展自定义副作用标识。"
+    },
+    "type:FieldReadNode": {
+      "version": "sha256:23d42b06012f44b2",
+      "title": "字段读取节点",
+      "summary": "从指定输入槽位读取单个扁平定长字段最新值的观察宇宙叶节点，输出数值型结果。",
+      "description": "携带输入槽位号（inSlot）、字段编号（fieldId）与期望物理列类型（expectedCol），静态校验时必须与编译环境中该槽位的 StreamSchema 完全匹配且属于扁平定长列。"
+    },
+    "type:FoldFailure": {
+      "version": "sha256:44dd205ee04540b7",
+      "title": "静态折叠拒绝原因",
+      "summary": "细分组合子图未通过静态校验时的六类精确拒绝原因。",
+      "quotes": {
+        "InvalidDag": "非合法拓扑无环图",
+        "MissingField": "字段缺失或非扁平列",
+        "AmbientClockForbidden": "禁止使用环境墙钟",
+        "CrossUniverseViolation": "违反双宇宙单向边界",
+        "SortMismatch": "节点值类型不匹配",
+        "PoolPreconditionFailed": "池化窗口容量前置不足"
+      }
+    },
+    "type:FoldVerdict": {
+      "version": "sha256:9dea667572b23297",
+      "title": "静态折叠校验判定",
+      "summary": "表示组合子图静态折叠校验的最终结论：全部通过，或返回具体拒绝原因。",
+      "quotes": {
+        "FoldPassed": "静态校验通过"
+      }
+    },
+    "type:MathOp": {
+      "version": "sha256:c391ecdfb980cd2f",
+      "title": "二元算术算子",
+      "summary": "对两个数值型观察子节点执行纯算术运算的算子。",
+      "quotes": {
+        "Add": "加法",
+        "Sub": "减法",
+        "Mul": "乘法"
+      }
+    },
+    "type:PooledWindowNode": {
+      "version": "sha256:63451377bef3d29e",
+      "title": "池化窗口读取节点",
+      "summary": "从指定输入槽位的 HPC 共享段池中借用最近若干行历史序列的观察宇宙叶节点，输出定长序列型结果。",
+      "description": "携带输入槽位号（inSlot）、字段编号（fieldId）与所需窗口行数（windowRows），静态校验既要求字段存在于模式且为扁平列，也要求 windowRows 不超过该槽位段池声明的最大保留行数。"
+    },
+    "type:ReduceOp": {
+      "version": "sha256:ac0bee6c93712f9a",
+      "title": "序列归约算子",
+      "summary": "将定长观测窗口序列归约为单个数值指标的纯函数算子。",
+      "quotes": {
+        "Mean": "算术均值",
+        "Ema": "指数移动平均",
+        "Max": "区间最大值"
+      }
+    },
+    "type:SeriesReduceNode": {
+      "version": "sha256:f7b35e6136b7d476",
+      "title": "序列归约节点",
+      "summary": "对定长序列型观察子节点施加归约算子（均值、EMA 或最大值）以生成标量指标值的观察节点。"
+    },
+    "type:Universe": {
+      "version": "sha256:cadc1d4251979e38",
+      "title": "类型宇宙",
+      "summary": "将组合子节点严格划分为纯只读的观察宇宙与可发射外部动作的效应宇宙两个世界。",
+      "description": "观察宇宙仅负责读取观测字段、窗口归约、算术与比较计算，零副作用；效应宇宙负责在条件满足时发射声明式效应或串接后续动作。跨宇宙依赖严格单向，只允许效应节点读取观察节点。",
+      "quotes": {
+        "ObsUniv": "观察宇宙",
+        "EffUniv": "效应宇宙"
+      }
+    },
+    "type:ValSort": {
+      "version": "sha256:ca1d93ca5e51ca0c",
+      "title": "静态值分类",
+      "summary": "静态类型折叠为每个组合子节点推导出的输出值类别：数值、布尔、定长序列或动作。",
+      "quotes": {
+        "NumSort": "数值型",
+        "BoolSort": "布尔型",
+        "SeriesSort": "定长序列型",
+        "ActionSort": "动作型"
+      }
+    },
+    "type:ValidCombDag": {
+      "version": "sha256:3c6784468fdfe504",
+      "title": "拓扑有序组合子 DAG",
+      "summary": "满足非空、无悬空引用且所有子节点编号严格小于父节点编号（c < id）的合法有向无环组合子图。",
+      "description": "通过 c < id 的全局拓扑序不变式，从结构上彻底杜绝循环依赖，并直接保证后续五个递归折叠函数按节点编号严格递减终止。"
+    },
+    "type:WhenEmitNode": {
+      "version": "sha256:cdc4826fafa4019b",
+      "title": "条件发射效应节点",
+      "summary": "当观察宇宙的布尔守卫条件成立时，绑定观察依据并发射一个声明效应的效应宇宙入口节点。",
+      "description": "唯一允许跨越观察宇宙与效应宇宙边界的门禁节点：守卫子节点（guard）必须属于观察宇宙且为布尔型，依据子节点（basisNode）必须属于观察宇宙且为非动作值（数值、布尔或序列），输出动作型并声明携带的效应标签（effTag）。"
+    }
+  }
+}
