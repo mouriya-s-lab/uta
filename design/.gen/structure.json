@@ -120,30 +120,42 @@
       "kind": "component",
       "parent": "uta.hub",
       "children": [],
-      "tags": [],
+      "tags": [
+        "contract"
+      ],
       "group": "效应宇宙",
       "business": false,
-      "contract": null
+      "contract": {
+        "module": "uta_hub_approvalGate"
+      }
     },
     {
       "fqn": "uta.hub.effectGateway",
       "kind": "component",
       "parent": "uta.hub",
       "children": [],
-      "tags": [],
+      "tags": [
+        "contract"
+      ],
       "group": "效应宇宙",
       "business": false,
-      "contract": null
+      "contract": {
+        "module": "uta_hub_effectGateway"
+      }
     },
     {
       "fqn": "uta.hub.integrationRegistry",
       "kind": "component",
       "parent": "uta.hub",
       "children": [],
-      "tags": [],
+      "tags": [
+        "contract"
+      ],
       "group": "边界治理",
       "business": false,
-      "contract": null
+      "contract": {
+        "module": "uta_hub_integrationRegistry"
+      }
     },
     {
       "fqn": "uta.hub.observationIngress",
@@ -160,10 +172,14 @@
       "kind": "component",
       "parent": "uta.hub",
       "children": [],
-      "tags": [],
+      "tags": [
+        "contract"
+      ],
       "group": "程序编排",
       "business": false,
-      "contract": null
+      "contract": {
+        "module": "uta_hub_programRuntime"
+      }
     },
     {
       "fqn": "uta.hub.readCoordinator",
@@ -180,30 +196,42 @@
       "kind": "component",
       "parent": "uta.hub",
       "children": [],
-      "tags": [],
+      "tags": [
+        "contract"
+      ],
       "group": "观察宇宙",
       "business": false,
-      "contract": null
+      "contract": {
+        "module": "uta_hub_subscriptionDispatcher"
+      }
     },
     {
       "fqn": "uta.hub.writeBoundary",
       "kind": "component",
       "parent": "uta.hub",
       "children": [],
-      "tags": [],
+      "tags": [
+        "contract"
+      ],
       "group": "效应宇宙",
       "business": false,
-      "contract": null
+      "contract": {
+        "module": "uta_hub_writeBoundary"
+      }
     },
     {
       "fqn": "uta.observationStore",
       "kind": "store",
       "parent": "uta",
       "children": [],
-      "tags": [],
+      "tags": [
+        "contract"
+      ],
       "group": "核心中枢",
       "business": false,
-      "contract": null
+      "contract": {
+        "module": "uta_observationStore"
+      }
     },
     {
       "fqn": "uta.programHost",

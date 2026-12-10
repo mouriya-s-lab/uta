@@ -1,0 +1,50 @@
+-- REQ-1
+-- REQ-5
+module uta_hub_effectGateway
+exports
+  types
+    ReqId; Principal; EffectKind; struct SubmitVerdict; struct ReqOutcome
+  operations
+    registerKind : EffectKind ==> ();
+    submitRequest : ReqId * EffectKind ==> SubmitVerdict;
+    completeRequest : ReqId * ReqOutcome ==> ()
+definitions
+types
+  ReqId = token;
+  Principal = token;
+  EffectKind = token;
+  SubmitVerdict = <Accepted> | <Duplicate> | <Unhandled>;
+  ReqOutcome = <Completed> | <Rejected>;
+
+state Effects of
+  registered : set of EffectKind
+  reqs       : set of ReqId
+  responses  : map ReqId to ReqOutcome
+inv mk_Effects(-, rqs, resp) ==
+  dom resp subset rqs
+init s == s = mk_Effects({}, {}, {|->})
+end
+
+operations
+  -- REQ-5
+  registerKind(ek : EffectKind)
+  ext wr registered
+  post registered = registered~ union {ek};
+
+  -- REQ-1
+  -- REQ-5
+  submitRequest(req : ReqId, ek : EffectKind) r : SubmitVerdict
+  ext rd registered
+      wr reqs
+  post (req in set reqs~ and r = <Duplicate> and reqs = reqs~) or
+       (req not in set reqs~ and ek not in set registered and r = <Unhandled> and reqs = reqs~) or
+       (req not in set reqs~ and ek in set registered and r = <Accepted> and reqs = reqs~ union {req});
+
+  -- REQ-1
+  completeRequest(req : ReqId, out : ReqOutcome)
+  ext rd reqs
+      wr responses
+  pre req in set reqs and req not in set dom responses
+  post responses = responses~ munion {req |-> out};
+
+end uta_hub_effectGateway

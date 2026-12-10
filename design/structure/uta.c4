@@ -45,6 +45,7 @@ model {
       }
 
       subscriptionDispatcher = component '事件订阅调度' {
+        #contract
         description '维护持久订阅进度与缺口通知，向程序、指标引擎与下游端点分发观察事件'
         metadata {
           group '观察宇宙'
@@ -59,6 +60,7 @@ model {
       }
 
       effectGateway = component '效应请求路由' {
+        #contract
         description '统一受理下游与程序提交的写意图、审批及运维控制请求，分派至对应处理块并转发执行进展'
         metadata {
           group '效应宇宙'
@@ -66,6 +68,7 @@ model {
       }
 
       approvalGate = component '审批与放行门' {
+        #contract
         description '管理写意图修订与审批裁决，核对观察依据与上游在线能力并决定是否放行'
         metadata {
           group '效应宇宙'
@@ -73,6 +76,7 @@ model {
       }
 
       writeBoundary = component '外部写边界' {
+        #contract
         description '中枢唯一外部写出口，控制写并发、发出外部写并结合上游核查与回报确认最终结果'
         metadata {
           group '效应宇宙'
@@ -80,6 +84,7 @@ model {
       }
 
       integrationRegistry = component '接入与映射治理' {
+        #contract
         description '管理上游接入会话与在线能力，维护映射规则与能力投影'
         metadata {
           group '边界治理'
@@ -87,6 +92,7 @@ model {
       }
 
       programRuntime = component '盯盘程序协调' {
+        #contract
         description '管理盯盘程序与指标算子装载，驱动宿主运行、保存检查点并转发派生与效应产出'
         metadata {
           group '程序编排'
@@ -95,6 +101,7 @@ model {
     }
 
     observationStore = store '观察日志存储' {
+      #contract
       technology 'Retractable event log'
       description '持久保存只读数据源与派生指标的可撤回、可压缩观察事件流'
       metadata {

@@ -1,0 +1,63 @@
+-- REQ-1
+-- REQ-3
+-- REQ-5
+module uta_hub_programRuntime
+imports
+  from uta_hub_effectGateway
+    types EffectKind
+exports
+  types
+    ProgramId; Checkpoint; struct LoadVerdict
+  operations
+    loadProgram : ProgramId * (set of uta_hub_effectGateway`EffectKind) * bool ==> LoadVerdict;
+    advanceCheckpoint : ProgramId * Checkpoint ==> ();
+    emitEffect : ProgramId * uta_hub_effectGateway`EffectKind ==> ();
+    haltProgram : ProgramId ==> ()
+definitions
+types
+  ProgramId = token;
+  Checkpoint = token;
+  LoadVerdict = <Loaded> | <RejectedStatic>;
+
+state Programs of
+  effectsOf    : map ProgramId to (set of uta_hub_effectGateway`EffectKind)
+  checkpointOf : map ProgramId to Checkpoint
+  halted       : set of ProgramId
+inv mk_Programs(effs, cps, hlt) ==
+  dom cps subset dom effs and
+  hlt subset dom effs
+init s == s = mk_Programs({|->}, {|->}, {})
+end
+
+operations
+  -- REQ-1
+  -- REQ-3
+  loadProgram(p : ProgramId, effs : set of uta_hub_effectGateway`EffectKind, staticOk : bool) r : LoadVerdict
+  ext wr effectsOf
+  pre p not in set dom effectsOf
+  post (staticOk and r = <Loaded> and effectsOf = effectsOf~ munion {p |-> effs}) or
+       (not staticOk and r = <RejectedStatic> and effectsOf = effectsOf~);
+
+  -- REQ-1
+  -- REQ-5
+  advanceCheckpoint(p : ProgramId, nextCp : Checkpoint)
+  ext rd effectsOf, halted
+      wr checkpointOf
+  pre p in set dom effectsOf and p not in set halted
+  post checkpointOf = checkpointOf~ ++ {p |-> nextCp};
+
+  -- REQ-1
+  -- REQ-5
+  emitEffect(p : ProgramId, ek : uta_hub_effectGateway`EffectKind)
+  ext rd effectsOf, halted
+  pre p in set dom effectsOf and p not in set halted and ek in set effectsOf(p)
+  post true;
+
+  -- REQ-1
+  haltProgram(p : ProgramId)
+  ext rd effectsOf
+      wr halted
+  pre p in set dom effectsOf
+  post halted = halted~ union {p};
+
+end uta_hub_programRuntime
