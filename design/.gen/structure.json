@@ -1,0 +1,580 @@
+{
+  "generatedBy": "ssot gen",
+  "elements": [
+    {
+      "fqn": "autoquant",
+      "kind": "system",
+      "parent": null,
+      "children": [],
+      "tags": [
+        "external"
+      ],
+      "group": null,
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "openalice",
+      "kind": "system",
+      "parent": null,
+      "children": [],
+      "tags": [
+        "external"
+      ],
+      "group": null,
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "operator",
+      "kind": "actor",
+      "parent": null,
+      "children": [],
+      "tags": [],
+      "group": null,
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "providers",
+      "kind": "system",
+      "parent": null,
+      "children": [],
+      "tags": [
+        "external"
+      ],
+      "group": null,
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta",
+      "kind": "system",
+      "parent": null,
+      "children": [
+        "uta.codemodeCli",
+        "uta.effectStore",
+        "uta.hpcEngine",
+        "uta.hub",
+        "uta.observationStore",
+        "uta.programHost",
+        "uta.subscriptionGateway",
+        "uta.upstream"
+      ],
+      "tags": [],
+      "group": null,
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.codemodeCli",
+      "kind": "container",
+      "parent": "uta",
+      "children": [],
+      "tags": [],
+      "group": "下游接入",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.effectStore",
+      "kind": "store",
+      "parent": "uta",
+      "children": [],
+      "tags": [],
+      "group": "核心中枢",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.hpcEngine",
+      "kind": "container",
+      "parent": "uta",
+      "children": [],
+      "tags": [],
+      "group": "核心中枢",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.hub",
+      "kind": "container",
+      "parent": "uta",
+      "children": [
+        "uta.hub.approvalGate",
+        "uta.hub.effectGateway",
+        "uta.hub.integrationRegistry",
+        "uta.hub.observationIngress",
+        "uta.hub.programRuntime",
+        "uta.hub.readCoordinator",
+        "uta.hub.subscriptionDispatcher",
+        "uta.hub.writeBoundary"
+      ],
+      "tags": [],
+      "group": "核心中枢",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.hub.approvalGate",
+      "kind": "component",
+      "parent": "uta.hub",
+      "children": [],
+      "tags": [],
+      "group": "效应宇宙",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.hub.effectGateway",
+      "kind": "component",
+      "parent": "uta.hub",
+      "children": [],
+      "tags": [],
+      "group": "效应宇宙",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.hub.integrationRegistry",
+      "kind": "component",
+      "parent": "uta.hub",
+      "children": [],
+      "tags": [],
+      "group": "边界治理",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.hub.observationIngress",
+      "kind": "component",
+      "parent": "uta.hub",
+      "children": [],
+      "tags": [],
+      "group": "观察宇宙",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.hub.programRuntime",
+      "kind": "component",
+      "parent": "uta.hub",
+      "children": [],
+      "tags": [],
+      "group": "程序编排",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.hub.readCoordinator",
+      "kind": "component",
+      "parent": "uta.hub",
+      "children": [],
+      "tags": [],
+      "group": "观察宇宙",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.hub.subscriptionDispatcher",
+      "kind": "component",
+      "parent": "uta.hub",
+      "children": [],
+      "tags": [],
+      "group": "观察宇宙",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.hub.writeBoundary",
+      "kind": "component",
+      "parent": "uta.hub",
+      "children": [],
+      "tags": [],
+      "group": "效应宇宙",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.observationStore",
+      "kind": "store",
+      "parent": "uta",
+      "children": [],
+      "tags": [],
+      "group": "核心中枢",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.programHost",
+      "kind": "container",
+      "parent": "uta",
+      "children": [],
+      "tags": [],
+      "group": "核心中枢",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.subscriptionGateway",
+      "kind": "container",
+      "parent": "uta",
+      "children": [],
+      "tags": [],
+      "group": "下游接入",
+      "business": false,
+      "contract": null
+    },
+    {
+      "fqn": "uta.upstream",
+      "kind": "container",
+      "parent": "uta",
+      "children": [],
+      "tags": [],
+      "group": "上游接入",
+      "business": false,
+      "contract": null
+    }
+  ],
+  "relations": [
+    {
+      "source": "autoquant",
+      "target": "uta",
+      "title": "订阅原始与指标数据源"
+    },
+    {
+      "source": "autoquant",
+      "target": "uta.subscriptionGateway",
+      "title": "订阅原始与指标数据源"
+    },
+    {
+      "source": "openalice",
+      "target": "uta",
+      "title": "以命令查询并提交意图"
+    },
+    {
+      "source": "openalice",
+      "target": "uta.codemodeCli",
+      "title": "以命令查询并提交意图"
+    },
+    {
+      "source": "operator",
+      "target": "uta",
+      "title": "审批意图并运维配置"
+    },
+    {
+      "source": "operator",
+      "target": "uta.codemodeCli",
+      "title": "执行审批与运维配置"
+    },
+    {
+      "source": "uta",
+      "target": "openalice",
+      "title": "推送信号与执行进展"
+    },
+    {
+      "source": "uta",
+      "target": "providers",
+      "title": "订阅行情并执行外部写"
+    },
+    {
+      "source": "uta.codemodeCli",
+      "target": "uta.hub",
+      "title": "转发查询、意图、审批与控制"
+    },
+    {
+      "source": "uta.codemodeCli",
+      "target": "uta.hub.approvalGate",
+      "title": "提交审批与修订"
+    },
+    {
+      "source": "uta.codemodeCli",
+      "target": "uta.hub.effectGateway",
+      "title": "提交写意图与请求"
+    },
+    {
+      "source": "uta.codemodeCli",
+      "target": "uta.hub.integrationRegistry",
+      "title": "读取能力投影并配置映射"
+    },
+    {
+      "source": "uta.codemodeCli",
+      "target": "uta.hub.observationIngress",
+      "title": "配置日志保留与裁剪"
+    },
+    {
+      "source": "uta.codemodeCli",
+      "target": "uta.hub.programRuntime",
+      "title": "装载与管理盯盘程序"
+    },
+    {
+      "source": "uta.codemodeCli",
+      "target": "uta.hub.readCoordinator",
+      "title": "查询观察与按需读"
+    },
+    {
+      "source": "uta.codemodeCli",
+      "target": "uta.hub.writeBoundary",
+      "title": "放弃等待或触发结果核查"
+    },
+    {
+      "source": "uta.hpcEngine",
+      "target": "uta.hub",
+      "title": "回流基础与衍生指标流"
+    },
+    {
+      "source": "uta.hpcEngine",
+      "target": "uta.hub.observationIngress",
+      "title": "回流基础与衍生指标流"
+    },
+    {
+      "source": "uta.hub",
+      "target": "uta.effectStore",
+      "title": "读写效应事实与程序检查点"
+    },
+    {
+      "source": "uta.hub",
+      "target": "uta.hpcEngine",
+      "title": "分发观察数据并管理指标计算"
+    },
+    {
+      "source": "uta.hub",
+      "target": "uta.observationStore",
+      "title": "读写与撤回观察事件流"
+    },
+    {
+      "source": "uta.hub",
+      "target": "uta.programHost",
+      "title": "投递事件并收回信号与效应请求"
+    },
+    {
+      "source": "uta.hub",
+      "target": "uta.subscriptionGateway",
+      "title": "推送订阅事件与指标信号"
+    },
+    {
+      "source": "uta.hub",
+      "target": "uta.upstream",
+      "title": "下发配置、查询、外部写与核查"
+    },
+    {
+      "source": "uta.hub.approvalGate",
+      "target": "uta.effectStore",
+      "title": "记录意图版本与审批裁决"
+    },
+    {
+      "source": "uta.hub.approvalGate",
+      "target": "uta.hub.integrationRegistry",
+      "title": "核查上游在线能力"
+    },
+    {
+      "source": "uta.hub.approvalGate",
+      "target": "uta.hub.writeBoundary",
+      "title": "移交获批写意图"
+    },
+    {
+      "source": "uta.hub.approvalGate",
+      "target": "uta.observationStore",
+      "title": "核对写意图所依据的观察"
+    },
+    {
+      "source": "uta.hub.effectGateway",
+      "target": "uta.effectStore",
+      "title": "读写效应请求与执行进展"
+    },
+    {
+      "source": "uta.hub.effectGateway",
+      "target": "uta.hub.approvalGate",
+      "title": "转交写意图进行审批"
+    },
+    {
+      "source": "uta.hub.effectGateway",
+      "target": "uta.hub.readCoordinator",
+      "title": "分派按需只读请求"
+    },
+    {
+      "source": "uta.hub.effectGateway",
+      "target": "uta.subscriptionGateway",
+      "title": "推送审批与执行进展"
+    },
+    {
+      "source": "uta.hub.integrationRegistry",
+      "target": "uta.upstream",
+      "title": "下发接入配置与映射规则"
+    },
+    {
+      "source": "uta.hub.observationIngress",
+      "target": "uta.observationStore",
+      "title": "追加、撤回与裁剪观察"
+    },
+    {
+      "source": "uta.hub.programRuntime",
+      "target": "uta.effectStore",
+      "title": "读写程序检查点与效应进展"
+    },
+    {
+      "source": "uta.hub.programRuntime",
+      "target": "uta.hpcEngine",
+      "title": "装载指标计算定义"
+    },
+    {
+      "source": "uta.hub.programRuntime",
+      "target": "uta.hub.effectGateway",
+      "title": "提交受控效应请求"
+    },
+    {
+      "source": "uta.hub.programRuntime",
+      "target": "uta.hub.observationIngress",
+      "title": "写入派生观察"
+    },
+    {
+      "source": "uta.hub.programRuntime",
+      "target": "uta.programHost",
+      "title": "投递事件并收回信号与请求"
+    },
+    {
+      "source": "uta.hub.readCoordinator",
+      "target": "uta.hub.observationIngress",
+      "title": "归档按需读得的观察"
+    },
+    {
+      "source": "uta.hub.readCoordinator",
+      "target": "uta.observationStore",
+      "title": "查询历史与当前观察"
+    },
+    {
+      "source": "uta.hub.readCoordinator",
+      "target": "uta.upstream",
+      "title": "发起上游按需查询"
+    },
+    {
+      "source": "uta.hub.subscriptionDispatcher",
+      "target": "uta.hpcEngine",
+      "title": "分发观察数据供指标计算"
+    },
+    {
+      "source": "uta.hub.subscriptionDispatcher",
+      "target": "uta.hub.programRuntime",
+      "title": "分发订阅观察事件"
+    },
+    {
+      "source": "uta.hub.subscriptionDispatcher",
+      "target": "uta.observationStore",
+      "title": "按进度读取观察流"
+    },
+    {
+      "source": "uta.hub.subscriptionDispatcher",
+      "target": "uta.subscriptionGateway",
+      "title": "推送观察与指标信号"
+    },
+    {
+      "source": "uta.hub.writeBoundary",
+      "target": "uta.effectStore",
+      "title": "记录外部写尝试与最终结果"
+    },
+    {
+      "source": "uta.hub.writeBoundary",
+      "target": "uta.hub.integrationRegistry",
+      "title": "核查上游在线能力"
+    },
+    {
+      "source": "uta.hub.writeBoundary",
+      "target": "uta.observationStore",
+      "title": "读取回报以确认写结果"
+    },
+    {
+      "source": "uta.hub.writeBoundary",
+      "target": "uta.upstream",
+      "title": "发出外部写请求与结果核查"
+    },
+    {
+      "source": "uta.subscriptionGateway",
+      "target": "openalice",
+      "title": "经 MCP 与 Webhook 推送事件"
+    },
+    {
+      "source": "uta.subscriptionGateway",
+      "target": "uta.hub",
+      "title": "注册订阅并确认消费进度"
+    },
+    {
+      "source": "uta.subscriptionGateway",
+      "target": "uta.hub.subscriptionDispatcher",
+      "title": "注册订阅并确认消费进度"
+    },
+    {
+      "source": "uta.upstream",
+      "target": "providers",
+      "title": "订阅行情、查询并提交外部写"
+    },
+    {
+      "source": "uta.upstream",
+      "target": "uta.hub",
+      "title": "上报能力与推送观察流"
+    },
+    {
+      "source": "uta.upstream",
+      "target": "uta.hub.integrationRegistry",
+      "title": "上报会话与能力声明"
+    },
+    {
+      "source": "uta.upstream",
+      "target": "uta.hub.observationIngress",
+      "title": "推送只读数据源与回报观察"
+    }
+  ],
+  "views": [
+    {
+      "id": "hubView",
+      "of": "uta.hub",
+      "nodes": [
+        "uta.codemodeCli",
+        "uta.effectStore",
+        "uta.hpcEngine",
+        "uta.hub",
+        "uta.hub.approvalGate",
+        "uta.hub.effectGateway",
+        "uta.hub.integrationRegistry",
+        "uta.hub.observationIngress",
+        "uta.hub.programRuntime",
+        "uta.hub.readCoordinator",
+        "uta.hub.subscriptionDispatcher",
+        "uta.hub.writeBoundary",
+        "uta.observationStore",
+        "uta.programHost",
+        "uta.subscriptionGateway",
+        "uta.upstream"
+      ]
+    },
+    {
+      "id": "index",
+      "of": null,
+      "nodes": [
+        "autoquant",
+        "openalice",
+        "operator",
+        "providers",
+        "uta"
+      ]
+    },
+    {
+      "id": "utaView",
+      "of": "uta",
+      "nodes": [
+        "autoquant",
+        "openalice",
+        "operator",
+        "providers",
+        "uta",
+        "uta.codemodeCli",
+        "uta.effectStore",
+        "uta.hpcEngine",
+        "uta.hub",
+        "uta.observationStore",
+        "uta.programHost",
+        "uta.subscriptionGateway",
+        "uta.upstream"
+      ]
+    }
+  ]
+}
