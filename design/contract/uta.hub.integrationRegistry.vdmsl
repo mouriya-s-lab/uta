@@ -1,30 +1,48 @@
 -- REQ-2
 module uta_hub_integrationRegistry
+imports
+  from hpc_segment
+    types
+      StreamSchema renamed StreamSchema,
+  from envelope_mapping
+    types
+      EnvelopeRule renamed EnvelopeRule;
+      EnvelopeDraft renamed EnvelopeDraft;
+      MappingCheck renamed MappingCheck
+    functions
+      validateEnvelope : EnvelopeRule * EnvelopeDraft +> MappingCheck renamed validateEnvelope
 exports
   types
-    SourceId; CapKey; StreamKey; MappingId; struct CapVerdict
+    SourceId; CapKey; StreamKey; struct CapVerdict; struct WriteGateReq; struct GateVerdict
   operations
     openSession : SourceId * (map CapKey to CapVerdict) ==> ();
     closeSession : SourceId ==> ();
-    installMapping : SourceId * MappingId ==> ();
-    queryCapability : SourceId * CapKey ==> CapVerdict
+    publishReadSchema : StreamKey * StreamSchema ==> ();
+    queryReadSchema : StreamKey ==> [StreamSchema];
+    installEnvelopeRule : SourceId * CapKey * EnvelopeRule ==> ();
+    queryCapability : SourceId * CapKey ==> CapVerdict;
+    checkWriteGate : SourceId * WriteGateReq ==> GateVerdict
 definitions
 types
   SourceId = token;
   CapKey = token;
   StreamKey = token;
-  MappingId = token;
   CapVerdict = <Available> | <Unavailable> | <Unsupported> | <Unknown>;
+  WriteGateReq ::
+    cap   : CapKey
+    draft : EnvelopeDraft;
+  GateVerdict = <GateUnavailable> | <GateUnsupported> | <GateUnknown> | <GateUnmapped> | MappingCheck;
 
 state Registry of
-  live     : map SourceId to (map CapKey to CapVerdict)
-  latest   : map SourceId to (map CapKey to CapVerdict)
-  mappings : map SourceId to MappingId
-inv mk_Registry(lv, lt, -) ==
+  live          : map SourceId to (map CapKey to CapVerdict)
+  latest        : map SourceId to (map CapKey to CapVerdict)
+  readSchemas   : map StreamKey to StreamSchema
+  envelopeRules : map SourceId to (map CapKey to EnvelopeRule)
+inv mk_Registry(lv, lt, -, -) ==
   dom lv subset dom lt and
   (forall s in set dom lv & lv(s) = lt(s)) and
   (forall s in set dom lt & <Unavailable> not in set rng lt(s))
-init s == s = mk_Registry({|->}, {|->}, {|->})
+init s == s = mk_Registry({|->}, {|->}, {|->}, {|->})
 end
 
 operations
@@ -40,9 +58,23 @@ operations
   post live = {src} <-: live~;
 
   -- REQ-2
-  installMapping(src : SourceId, mid : MappingId)
-  ext wr mappings
-  post mappings = mappings~ ++ {src |-> mid};
+  publishReadSchema(sk : StreamKey, schema : StreamSchema)
+  ext wr readSchemas
+  post readSchemas = readSchemas~ ++ {sk |-> schema};
+
+  -- REQ-2
+  queryReadSchema(sk : StreamKey) r : [StreamSchema]
+  ext rd readSchemas
+  post (sk in set dom readSchemas => r = readSchemas(sk)) and
+       (sk not in set dom readSchemas => r = nil);
+
+  -- REQ-2
+  installEnvelopeRule(src : SourceId, cap : CapKey, rule : EnvelopeRule)
+  ext wr envelopeRules
+  post (src in set dom envelopeRules~ =>
+         envelopeRules = envelopeRules~ ++ {src |-> (envelopeRules~(src) ++ {cap |-> rule})}) and
+       (src not in set dom envelopeRules~ =>
+         envelopeRules = envelopeRules~ munion {src |-> {cap |-> rule}});
 
   -- REQ-2
   queryCapability(src : SourceId, cap : CapKey) r : CapVerdict
@@ -50,5 +82,20 @@ operations
   post (src not in set dom live => r = <Unavailable>) and
        ((src in set dom live and cap in set dom live(src)) => r = live(src)(cap)) and
        ((src in set dom live and cap not in set dom live(src)) => r = <Unknown>);
+
+  -- REQ-2
+  checkWriteGate(src : SourceId, req : WriteGateReq) r : GateVerdict
+  ext rd live, envelopeRules
+  post (src not in set dom live => r = <GateUnavailable>) and
+       ((src in set dom live and (req.cap not in set dom live(src) or live(src)(req.cap) = <Unknown>)) =>
+         r = <GateUnknown>) and
+       ((src in set dom live and req.cap in set dom live(src) and live(src)(req.cap) = <Unsupported>) =>
+         r = <GateUnsupported>) and
+       ((src in set dom live and req.cap in set dom live(src) and live(src)(req.cap) = <Available> and
+         (src not in set dom envelopeRules or req.cap not in set dom envelopeRules(src))) =>
+         r = <GateUnmapped>) and
+       ((src in set dom live and req.cap in set dom live(src) and live(src)(req.cap) = <Available> and
+         src in set dom envelopeRules and req.cap in set dom envelopeRules(src)) =>
+         r = validateEnvelope(envelopeRules(src)(req.cap), req.draft));
 
 end uta_hub_integrationRegistry

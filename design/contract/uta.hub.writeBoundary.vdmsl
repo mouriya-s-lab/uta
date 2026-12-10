@@ -1,13 +1,22 @@
+-- 外部写边界契约盒子：按泳道串行准入正常写与撤单头、在写屏障处校验信封规则与草稿合法性，并收敛写尝试终态；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-2
 module uta_hub_writeBoundary
+imports
+  from envelope_mapping
+    types
+      EnvelopeRule renamed EnvelopeRule;
+      EnvelopeDraft renamed EnvelopeDraft;
+      MappingCheck renamed MappingCheck
+    functions
+      validateEnvelope : EnvelopeRule * EnvelopeDraft +> MappingCheck renamed validateEnvelope
 exports
   types
     AttemptId; LaneKey; struct AdmitRole; struct WriteOutcome; struct AdmitVerdict
   operations
     admitNormal : AttemptId * LaneKey ==> AdmitVerdict;
     admitCancelHead : AttemptId * AttemptId ==> AdmitVerdict;
-    recordBarrier : AttemptId ==> ();
+    recordBarrier : AttemptId * EnvelopeRule * EnvelopeDraft ==> ();
     expireUnbarriered : AttemptId ==> ();
     settleOutcome : AttemptId * WriteOutcome ==> ();
     abandonWaiting : AttemptId ==> ()
@@ -93,12 +102,13 @@ operations
 
   -- REQ-1
   -- REQ-2
-  recordBarrier(a : AttemptId)
+  recordBarrier(a : AttemptId, rule : EnvelopeRule, draft : EnvelopeDraft)
   ext rd laneOf, outcomes
       wr barriers
   pre a in set dom laneOf and
       a not in set barriers and
-      a not in set dom outcomes
+      a not in set dom outcomes and
+      validateEnvelope(rule, draft) = <EnvelopeValid>
   post barriers = barriers~ union {a};
 
   -- REQ-1

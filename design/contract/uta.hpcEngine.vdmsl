@@ -1,0 +1,102 @@
+-- REQ-1
+-- REQ-3
+module uta_hpcEngine
+imports
+  from uta_hub_integrationRegistry
+    types StreamKey,
+  from hpc_segment
+    types
+      StreamSchema renamed StreamSchema;
+      SegmentSpec renamed SegmentSpec;
+      PoolCheck renamed PoolCheck
+    functions
+      checkPoolSpec : SegmentSpec * StreamSchema -> PoolCheck renamed checkPoolSpec;
+      deriveLayoutDigest : SegmentSpec -> nat1 renamed deriveLayoutDigest;
+      inRingWindow : nat * nat1 * nat -> bool renamed inRingWindow,
+  from combinator_algebra
+    types
+      CombExpr renamed CombExpr;
+      CompileEnv renamed CompileEnv;
+      FoldVerdict renamed FoldVerdict
+    functions
+      runObsIndicatorFolds : CombExpr * nat * CompileEnv -> FoldVerdict renamed runObsIndicatorFolds
+exports
+  types
+    IndicatorId; struct BorrowVerdict; struct IndicatorSpec
+  operations
+    registerPooledStream : uta_hub_integrationRegistry`StreamKey * StreamSchema * SegmentSpec ==> PoolCheck;
+    publishSegment : uta_hub_integrationRegistry`StreamKey * nat ==> ();
+    borrowSegment : uta_hub_integrationRegistry`StreamKey * nat1 * nat ==> BorrowVerdict;
+    loadIndicator : IndicatorId * IndicatorSpec ==> FoldVerdict
+definitions
+types
+  IndicatorId = token;
+  BorrowVerdict = <Borrowed> | <LayoutMismatch> | <BeyondRetention>;
+  IndicatorSpec ::
+    expr : CombExpr
+    root : nat
+    env  : CompileEnv;
+
+state Engine of
+  layoutOf    : map uta_hub_integrationRegistry`StreamKey to nat1
+  ringSlotsOf : map uta_hub_integrationRegistry`StreamKey to nat1
+  headSeg     : map uta_hub_integrationRegistry`StreamKey to nat
+  indicators  : set of IndicatorId
+inv mk_Engine(lo, rs, hs, -) ==
+  dom lo = dom rs and
+  dom hs subset dom lo
+init s == s = mk_Engine({|->}, {|->}, {|->}, {})
+end
+
+operations
+  -- REQ-1
+  -- REQ-3
+  registerPooledStream(sk : uta_hub_integrationRegistry`StreamKey, schema : StreamSchema, spec : SegmentSpec) r : PoolCheck
+  ext wr layoutOf, ringSlotsOf
+  pre sk not in set dom layoutOf
+  post let ck = checkPoolSpec(spec, schema) in
+         (ck = <PoolEligible> and
+          r = <PoolEligible> and
+          layoutOf = layoutOf~ munion {sk |-> deriveLayoutDigest(spec)} and
+          ringSlotsOf = ringSlotsOf~ munion {sk |-> spec.ringSlots}) or
+         (ck <> <PoolEligible> and
+          r = ck and
+          layoutOf = layoutOf~ and
+          ringSlotsOf = ringSlotsOf~);
+
+  -- REQ-3
+  publishSegment(sk : uta_hub_integrationRegistry`StreamKey, segSeq : nat)
+  ext rd layoutOf
+      wr headSeg
+  pre sk in set dom layoutOf and
+      (sk in set dom headSeg => segSeq > headSeg(sk))
+  post headSeg = headSeg~ ++ {sk |-> segSeq};
+
+  -- REQ-1
+  -- REQ-3
+  borrowSegment(sk : uta_hub_integrationRegistry`StreamKey, expectedLayout : nat1, segSeq : nat) r : BorrowVerdict
+  ext rd layoutOf, ringSlotsOf, headSeg
+  pre sk in set dom layoutOf
+  post (sk in set dom layoutOf and expectedLayout <> layoutOf(sk) =>
+         r = <LayoutMismatch>) and
+       (sk in set dom layoutOf and expectedLayout = layoutOf(sk) and
+        (sk not in set dom headSeg or not inRingWindow(headSeg(sk), ringSlotsOf(sk), segSeq)) =>
+         r = <BeyondRetention>) and
+       (sk in set dom layoutOf and expectedLayout = layoutOf(sk) and
+        sk in set dom headSeg and inRingWindow(headSeg(sk), ringSlotsOf(sk), segSeq) =>
+         r = <Borrowed>);
+
+  -- REQ-1
+  -- REQ-3
+  loadIndicator(ind : IndicatorId, spec : IndicatorSpec) r : FoldVerdict
+  ext wr indicators
+  pre ind not in set indicators
+  post let v = runObsIndicatorFolds(spec.expr, spec.root, spec.env) in
+         (v = <FoldPassed> and
+          r = <FoldPassed> and
+          indicators = indicators~ union {ind}) or
+         (v <> <FoldPassed> and
+          r = v and
+          indicators = indicators~);
+
+end uta_hpcEngine

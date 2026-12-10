@@ -1,23 +1,27 @@
+-- 效应请求路由契约盒子：统一登记可处理效应标签、幂等接纳效应请求并记录单次完成结局；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-5
 module uta_hub_effectGateway
+imports
+  from combinator_algebra
+    types
+      EffectTag renamed EffectTag
 exports
   types
-    ReqId; Principal; EffectKind; struct SubmitVerdict; struct ReqOutcome
+    ReqId; Principal; struct SubmitVerdict; struct ReqOutcome
   operations
-    registerKind : EffectKind ==> ();
-    submitRequest : ReqId * EffectKind ==> SubmitVerdict;
+    registerKind : EffectTag ==> ();
+    submitRequest : ReqId * EffectTag ==> SubmitVerdict;
     completeRequest : ReqId * ReqOutcome ==> ()
 definitions
 types
   ReqId = token;
   Principal = token;
-  EffectKind = token;
   SubmitVerdict = <Accepted> | <Duplicate> | <Unhandled>;
   ReqOutcome = <Completed> | <Rejected>;
 
 state Effects of
-  registered : set of EffectKind
+  registered : set of EffectTag
   reqs       : set of ReqId
   responses  : map ReqId to ReqOutcome
 inv mk_Effects(-, rqs, resp) ==
@@ -27,13 +31,13 @@ end
 
 operations
   -- REQ-5
-  registerKind(ek : EffectKind)
+  registerKind(ek : EffectTag)
   ext wr registered
   post registered = registered~ union {ek};
 
   -- REQ-1
   -- REQ-5
-  submitRequest(req : ReqId, ek : EffectKind) r : SubmitVerdict
+  submitRequest(req : ReqId, ek : EffectTag) r : SubmitVerdict
   ext rd registered
       wr reqs
   post (req in set reqs~ and r = <Duplicate> and reqs = reqs~) or

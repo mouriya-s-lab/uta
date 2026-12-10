@@ -126,6 +126,7 @@ model {
     }
 
     hpcEngine = container 'HPC 指标引擎' {
+      #contract
       technology 'Compute process'
       description '消费观察流计算基础与衍生技术指标，向中枢回流指标信号与数据流'
       metadata {
