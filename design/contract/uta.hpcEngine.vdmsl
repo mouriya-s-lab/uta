@@ -1,3 +1,4 @@
+-- HPC 指标引擎契约盒子：按只读列式段物理规格登记结构化布局指纹与环形窗口、推进单调段序号、门禁段借用并装载纯观察指标图；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-3
 module uta_hpcEngine
@@ -8,10 +9,11 @@ imports
     types
       StreamSchema renamed StreamSchema;
       SegmentSpec renamed SegmentSpec;
+      LayoutFingerprint renamed LayoutFingerprint;
       PoolCheck renamed PoolCheck
     functions
       checkPoolSpec : SegmentSpec * StreamSchema -> PoolCheck renamed checkPoolSpec;
-      deriveLayoutDigest : SegmentSpec -> nat1 renamed deriveLayoutDigest;
+      deriveLayoutFingerprint : SegmentSpec -> LayoutFingerprint renamed deriveLayoutFingerprint;
       inRingWindow : nat * nat1 * nat -> bool renamed inRingWindow,
   from combinator_algebra
     types
@@ -26,7 +28,7 @@ exports
   operations
     registerPooledStream : uta_hub_integrationRegistry`StreamKey * StreamSchema * SegmentSpec ==> PoolCheck;
     publishSegment : uta_hub_integrationRegistry`StreamKey * nat ==> ();
-    borrowSegment : uta_hub_integrationRegistry`StreamKey * nat1 * nat ==> BorrowVerdict;
+    borrowSegment : uta_hub_integrationRegistry`StreamKey * LayoutFingerprint * nat ==> BorrowVerdict;
     loadIndicator : IndicatorId * IndicatorSpec ==> FoldVerdict
 definitions
 types
@@ -38,7 +40,7 @@ types
     env  : CompileEnv;
 
 state Engine of
-  layoutOf    : map uta_hub_integrationRegistry`StreamKey to nat1
+  layoutOf    : map uta_hub_integrationRegistry`StreamKey to LayoutFingerprint
   ringSlotsOf : map uta_hub_integrationRegistry`StreamKey to nat1
   headSeg     : map uta_hub_integrationRegistry`StreamKey to nat
   indicators  : set of IndicatorId
@@ -57,7 +59,7 @@ operations
   post let ck = checkPoolSpec(spec, schema) in
          (ck = <PoolEligible> and
           r = <PoolEligible> and
-          layoutOf = layoutOf~ munion {sk |-> deriveLayoutDigest(spec)} and
+          layoutOf = layoutOf~ munion {sk |-> deriveLayoutFingerprint(spec)} and
           ringSlotsOf = ringSlotsOf~ munion {sk |-> spec.ringSlots}) or
          (ck <> <PoolEligible> and
           r = ck and
@@ -74,7 +76,7 @@ operations
 
   -- REQ-1
   -- REQ-3
-  borrowSegment(sk : uta_hub_integrationRegistry`StreamKey, expectedLayout : nat1, segSeq : nat) r : BorrowVerdict
+  borrowSegment(sk : uta_hub_integrationRegistry`StreamKey, expectedLayout : LayoutFingerprint, segSeq : nat) r : BorrowVerdict
   ext rd layoutOf, ringSlotsOf, headSeg
   pre sk in set dom layoutOf
   post (sk in set dom layoutOf and expectedLayout <> layoutOf(sk) =>

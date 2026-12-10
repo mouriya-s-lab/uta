@@ -57,14 +57,14 @@ functions
         signOf(p) = <Plus> and
         p not in set rng supersedes };
 
-  -- 裁剪闭合性：不裁剪被钉住位点，且裁剪后不拆散撤回对而留下指向已裁剪位点的悬空 <Minus>。
+  -- 裁剪闭合性：不裁剪被钉住位点，且撤回对在裁剪集合中双向同进同出（既不单裁 <Plus> 留悬空 <Minus>，也不单裁 <Minus> 复活已撤回 <Plus>）。
   -- REQ-1
   compactionClosed[@P] : (set of @P) * (set of @P) * (map @P to @P) * (set of @P) +> bool
   compactionClosed(targets, compacted, supersedes, pinned) ==
     targets inter pinned = {} and
     let afterCmp = compacted union targets in
-      forall m in set dom supersedes \ afterCmp &
-        supersedes(m) not in set afterCmp;
+      forall m in set dom supersedes &
+        (m in set afterCmp <=> supersedes(m) in set afterCmp);
 
   -- 依据健全性：依赖基非空，且全部落于当前净有效且未被裁剪的观测集合之内。
   -- REQ-1
@@ -88,12 +88,13 @@ functions
   pre p1 <> p2 and p1 <> m and p2 <> m
   post RESULT;
 
-  -- 定律：单裁被撤回的 <Plus> 破坏裁剪闭合性而被拒，成对裁剪撤回对且无钉住时闭合通过。
+  -- 定律：单裁被撤回的 <Plus> 或单裁 <Minus> 均破坏裁剪闭合性而被拒，成对裁剪撤回对且无钉住时闭合通过。
   -- REQ-1
   law_danglingPlusCompactionRejected : nat * nat +> bool
   law_danglingPlusCompactionRejected(p, m) ==
     let sup = {m |-> p} in
       not compactionClosed[nat]({p}, {}, sup, {}) and
+      not compactionClosed[nat]({m}, {}, sup, {}) and
       compactionClosed[nat]({p, m}, {}, sup, {})
   pre p <> m
   post RESULT;

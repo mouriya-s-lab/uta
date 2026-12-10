@@ -36,6 +36,7 @@ state Tickets of
   closedReason    : map TicketId to CloseReason
 inv mk_Tickets(lv, bo, env, sv, av, ra, cr) ==
   dom lv = dom bo and
+  (forall t in set dom bo & bo(t) <> {}) and
   dom env = dom lv and
   dom sv subset dom lv and
   (forall t in set dom sv & sv(t) = lv(t)) and
@@ -52,7 +53,7 @@ operations
   -- REQ-2
   draftTicket(t : TicketId, basis : set of uta_observationStore`PosId, draft : EnvelopeDraft)
   ext wr latestVer, basisOf, envelopeOf
-  pre t not in set dom latestVer
+  pre t not in set dom latestVer and basis <> {}
   post latestVer = latestVer~ munion {t |-> 1} and
        basisOf = basisOf~ munion {t |-> basis} and
        envelopeOf = envelopeOf~ munion {t |-> draft};
@@ -64,7 +65,8 @@ operations
       wr latestVer, basisOf, envelopeOf, submittedVer
   pre t in set dom latestVer and
       t not in set dom closedReason and
-      t not in set dom approvedVer
+      t not in set dom approvedVer and
+      newBasis <> {}
   post latestVer = latestVer~ ++ {t |-> latestVer~(t) + 1} and
        basisOf = basisOf~ ++ {t |-> newBasis} and
        envelopeOf = envelopeOf~ ++ {t |-> newDraft} and

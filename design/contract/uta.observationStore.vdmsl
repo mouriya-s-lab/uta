@@ -1,3 +1,4 @@
+-- 观察日志存储契约盒子：按可撤回增量纯值代数维护只读观察流的纪元锚点、正负差分血缘、依据钉住与双向闭合裁剪；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-3
 module uta_observationStore

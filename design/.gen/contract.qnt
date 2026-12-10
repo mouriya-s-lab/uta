@@ -6,6 +6,7 @@ module hpc_segment {
   type ColType = | ColType_F64 | ColType_HeapRef | ColType_I64 | ColType_TsNs | ColType_VarBytes
   type StreamSchema = int -> ColType
   type ColSpec = { colId: int, colType: ColType, offset: int }
+  type LayoutFingerprint = { cols: List[ColSpec], rowStride: int, rowsPerSeg: int }
   type GapPolicy = | GapPolicy_CarryForward | GapPolicy_StrictHalt | GapPolicy_UnspecifiedGap | GapPolicy_ZeroFill
   type SegmentSpec = { cols: List[ColSpec], rowStride: int, rowsPerSeg: int, ringSlots: int, cadenceMs: int, gapPolicy: GapPolicy, maxWindowRows: int }
   type PoolCheck = | PoolCheck_DuplicateColumn | PoolCheck_InsufficientRingWindow | PoolCheck_MisalignedLayout | PoolCheck_MissingCadenceOrGap | PoolCheck_NonFlatColumn | PoolCheck_PoolEligible | PoolCheck_SchemaMismatch
@@ -49,9 +50,10 @@ module uta_hub_integrationRegistry {
   type CapKey = str
   type CapVerdict = | CapVerdict_Available | CapVerdict_Unavailable | CapVerdict_Unknown | CapVerdict_Unsupported
   type WriteGateReq = { cap: CapKey, draft: envelope_mapping::EnvelopeDraft }
-  type GateVerdict = | GateVerdict_GateUnavailable | GateVerdict_GateUnknown | GateVerdict_GateUnmapped | GateVerdict_GateUnsupported | GateVerdict_MappingCheck(envelope_mapping::MappingCheck)
-  type Registry = { live: SourceId -> CapKey -> CapVerdict, latest: SourceId -> CapKey -> CapVerdict, readSchemas: StreamKey -> hpc_segment::StreamSchema, envelopeRules: SourceId -> CapKey -> envelope_mapping::EnvelopeRule }
-  pure val initial: Registry = { live: Map(), latest: Map(), readSchemas: Map(), envelopeRules: Map() }
+  type GateReady = { tags: Set[int] }
+  type GateVerdict = | GateVerdict_GateUnavailable | GateVerdict_GateUnknown | GateVerdict_GateUnmapped | GateVerdict_GateUnsupported | GateVerdict_GateReady(GateReady) | GateVerdict_MappingCheck(envelope_mapping::MappingCheck)
+  type Registry = { live: SourceId -> CapKey -> CapVerdict, readSchemas: StreamKey -> hpc_segment::StreamSchema, envelopeRules: SourceId -> CapKey -> envelope_mapping::EnvelopeRule }
+  pure val initial: Registry = { live: Map(), readSchemas: Map(), envelopeRules: Map() }
   type Call =
     | openSession({ src: SourceId, caps: CapKey -> CapVerdict })
     | closeSession({ src: SourceId })
@@ -68,12 +70,12 @@ module uta_hpcEngine {
   type IndicatorId = str
   type BorrowVerdict = | BorrowVerdict_BeyondRetention | BorrowVerdict_Borrowed | BorrowVerdict_LayoutMismatch
   type IndicatorSpec = { expr: combinator_algebra::CombExpr, root: int, env: combinator_algebra::CompileEnv }
-  type Engine = { layoutOf: uta_hub_integrationRegistry::StreamKey -> int, ringSlotsOf: uta_hub_integrationRegistry::StreamKey -> int, headSeg: uta_hub_integrationRegistry::StreamKey -> int, indicators: Set[IndicatorId] }
+  type Engine = { layoutOf: uta_hub_integrationRegistry::StreamKey -> hpc_segment::LayoutFingerprint, ringSlotsOf: uta_hub_integrationRegistry::StreamKey -> int, headSeg: uta_hub_integrationRegistry::StreamKey -> int, indicators: Set[IndicatorId] }
   pure val initial: Engine = { layoutOf: Map(), ringSlotsOf: Map(), headSeg: Map(), indicators: Set() }
   type Call =
     | registerPooledStream({ sk: uta_hub_integrationRegistry::StreamKey, schema: hpc_segment::StreamSchema, spec: hpc_segment::SegmentSpec, result: hpc_segment::PoolCheck })
     | publishSegment({ sk: uta_hub_integrationRegistry::StreamKey, segSeq: int })
-    | borrowSegment({ sk: uta_hub_integrationRegistry::StreamKey, expectedLayout: int, segSeq: int, result: BorrowVerdict })
+    | borrowSegment({ sk: uta_hub_integrationRegistry::StreamKey, expectedLayout: hpc_segment::LayoutFingerprint, segSeq: int, result: BorrowVerdict })
     | loadIndicator({ ind: IndicatorId, spec: IndicatorSpec, result: combinator_algebra::FoldVerdict })
 }
 module uta_hub_writeBoundary {
@@ -129,7 +131,6 @@ module uta_hub_approvalGate {
 module uta_hub_effectGateway {
   import combinator_algebra as combinator_algebra
   type ReqId = str
-  type Principal = str
   type SubmitVerdict = | SubmitVerdict_Accepted | SubmitVerdict_Duplicate | SubmitVerdict_Unhandled
   type ReqOutcome = | ReqOutcome_Completed | ReqOutcome_Rejected
   type Effects = { registered: Set[combinator_algebra::EffectTag], reqs: Set[ReqId], responses: ReqId -> ReqOutcome }
@@ -145,8 +146,8 @@ module uta_hub_programRuntime {
   type ProgramId = str
   type Checkpoint = str
   type ProgramSpec = { bindings: int -> uta_hub_integrationRegistry::StreamKey, expr: combinator_algebra::CombExpr, root: int, env: combinator_algebra::CompileEnv }
-  type Programs = { streamsOf: ProgramId -> Set[uta_hub_integrationRegistry::StreamKey], effectsOf: ProgramId -> Set[combinator_algebra::EffectTag], checkpointOf: ProgramId -> Checkpoint, halted: Set[ProgramId] }
-  pure val initial: Programs = { streamsOf: Map(), effectsOf: Map(), checkpointOf: Map(), halted: Set() }
+  type Programs = { streamsOf: ProgramId -> Set[uta_hub_integrationRegistry::StreamKey], effectsOf: ProgramId -> Set[combinator_algebra::EffectTag], checkpoints: ProgramId -> Set[Checkpoint], halted: Set[ProgramId] }
+  pure val initial: Programs = { streamsOf: Map(), effectsOf: Map(), checkpoints: Map(), halted: Set() }
   type Call =
     | loadProgram({ p: ProgramId, spec: ProgramSpec, result: combinator_algebra::FoldVerdict })
     | authorizeSubscription({ p: ProgramId, sk: uta_hub_integrationRegistry::StreamKey })

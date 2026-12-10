@@ -1,4 +1,4 @@
--- 只读列式段物理布局与环形窗口纯值代数；精度停在扁平定长列校验、字节与缓存行对齐、确定性布局指纹及单调段序号保留窗口。
+-- HPC 列式段物理布局：只读共享内存段的扁平定长列校验、字节与缓存行对齐、结构化布局指纹及单调段序号保留窗口。
 -- REQ-1
 -- REQ-3
 module hpc_segment
@@ -9,47 +9,61 @@ exports
     struct GapPolicy;
     struct PoolCheck;
     struct ColSpec;
-    struct SegmentSpec
+    struct SegmentSpec;
+    struct LayoutFingerprint
   functions
     isFlatCol : ColType -> bool;
-    colsAlignedDisjoint : seq1 of ColSpec * nat1 -> bool;
     checkPoolSpec : SegmentSpec * StreamSchema -> PoolCheck;
-    deriveLayoutDigest : SegmentSpec -> nat1;
+    deriveLayoutFingerprint : SegmentSpec -> LayoutFingerprint;
     inRingWindow : nat * nat1 * nat -> bool;
     law_nonFlatColAlwaysRejected : nat * bool +> bool;
     law_misalignedBlockRejected : nat +> bool;
     law_ringEvictionIrreversible : nat * nat1 * nat +> bool;
-    law_digestDistinguishesStride : nat * nat1 +> bool
+    law_fingerprintDistinguishesLayout : nat * nat1 +> bool
 definitions
 values
   SIMD_ALIGN : nat1 = 64;
   WORD_BYTES : nat1 = 8;
 
 types
+  -- 列物理类型：F64/I64/TsNs 为扁平定长列，VarBytes/HeapRef 为非扁平列
   -- REQ-1
   -- REQ-3
   ColType = <F64> | <I64> | <TsNs> | <VarBytes> | <HeapRef>;
 
+  -- 只读数据流物理列模式：字段编号到列物理类型的映射
   StreamSchema = map nat to ColType;
 
+  -- 断档填充策略：StrictHalt=严格停机，CarryForward=前值延续，ZeroFill=零值填充，UnspecifiedGap=未指定
   GapPolicy = <StrictHalt> | <CarryForward> | <ZeroFill> | <UnspecifiedGap>;
 
+  -- 单列物理布局规格
   ColSpec ::
-    colId   : nat
-    colType : ColType
-    offset  : nat;
+    colId   : nat     -- 字段编号
+    colType : ColType -- 列物理类型
+    offset  : nat;    -- 行内字节偏移
 
+  -- 只读列式段规格：列清单、步长、每段行数、环槽数、采样周期、缺口策略与最大借用窗口
   -- REQ-1
   -- REQ-3
   SegmentSpec ::
-    cols          : seq1 of ColSpec
-    rowStride     : nat1
-    rowsPerSeg    : nat1
-    ringSlots     : nat1
-    cadenceMs     : nat
-    gapPolicy     : GapPolicy
-    maxWindowRows : nat1;
+    cols          : seq1 of ColSpec -- 物理列规格序列
+    rowStride     : nat1            -- 单行字节步长
+    rowsPerSeg    : nat1            -- 每段行数
+    ringSlots     : nat1            -- 环形保留槽数量
+    cadenceMs     : nat             -- 固定采样周期（毫秒）
+    gapPolicy     : GapPolicy       -- 断档处理策略
+    maxWindowRows : nat1;           -- 声明的最大借用窗口行数
 
+  -- 严格单射的段物理布局指纹：完整携带列规格序列、行步长与每段行数，杜绝哈希碰撞
+  -- REQ-1
+  -- REQ-3
+  LayoutFingerprint ::
+    cols       : seq1 of ColSpec -- 物理列规格序列
+    rowStride  : nat1            -- 单行字节步长
+    rowsPerSeg : nat1;           -- 每段行数
+
+  -- 段池准入判定：PoolEligible=符合定长段池条件，其余为具体物理拒绝原因
   PoolCheck =
     <PoolEligible>
     | <SchemaMismatch>
@@ -60,12 +74,12 @@ types
     | <InsufficientRingWindow>;
 
 functions
+  -- 扁平定长列判定：仅 F64、I64、TsNs 可进入零拷贝共享段
   -- REQ-1
   isFlatCol : ColType -> bool
   isFlatCol(ct) ==
     ct = <F64> or ct = <I64> or ct = <TsNs>;
 
-  -- REQ-1
   colsAlignedDisjoint : seq1 of ColSpec * nat1 -> bool
   colsAlignedDisjoint(cols, rowStride) ==
     rowStride mod WORD_BYTES = 0 and
@@ -74,6 +88,7 @@ functions
       (i < len cols => cols(i).offset + WORD_BYTES <= cols(i + 1).offset)) and
     cols(len cols).offset + WORD_BYTES <= rowStride;
 
+  -- 段规格四前提校验：核验列唯一性、与上游模式一致、全扁平列、8B/64B 对齐、采样周期与缺口策略及环槽容量
   -- REQ-1
   -- REQ-3
   checkPoolSpec : SegmentSpec * StreamSchema -> PoolCheck
@@ -95,37 +110,20 @@ functions
       then <InsufficientRingWindow>
       else <PoolEligible>;
 
-  colTypeCode : ColType -> nat1
-  colTypeCode(ct) ==
-    cases ct:
-      <F64>      -> 1,
-      <I64>      -> 2,
-      <TsNs>     -> 3,
-      <VarBytes> -> 4,
-      <HeapRef>  -> 5
-    end;
-
-  foldColsDigest : seq1 of ColSpec -> nat1
-  foldColsDigest(cols) ==
-    let c = hd cols,
-        headTerm = (c.colId + 1) * 257 + colTypeCode(c.colType) * 17 + (c.offset + 1)
-    in
-      if len cols = 1
-      then headTerm
-      else headTerm + 1009 * foldColsDigest(tl cols)
-  measure len cols;
-
+  -- 派生结构化布局指纹：精确提取列序列、行步长与每段行数作为单射握手指纹
   -- REQ-1
   -- REQ-3
-  deriveLayoutDigest : SegmentSpec -> nat1
-  deriveLayoutDigest(spec) ==
-    foldColsDigest(spec.cols) * 65537 + spec.rowsPerSeg * 257 + spec.rowStride;
+  deriveLayoutFingerprint : SegmentSpec -> LayoutFingerprint
+  deriveLayoutFingerprint(spec) ==
+    mk_LayoutFingerprint(spec.cols, spec.rowStride, spec.rowsPerSeg);
 
+  -- 环形窗口存活判定：单调段序号落在 [headSeq - ringSlots + 1, headSeq] 区间内
   -- REQ-3
   inRingWindow : nat * nat1 * nat -> bool
   inRingWindow(headSeq, ringSlots, segSeq) ==
     segSeq <= headSeq and headSeq < segSeq + ringSlots;
 
+  -- 定律：含非扁平列（VarBytes 或 HeapRef）的段规格恒被拒为 NonFlatColumn
   -- REQ-1
   law_nonFlatColAlwaysRejected : nat * bool +> bool
   law_nonFlatColAlwaysRejected(colId, useHeap) ==
@@ -135,6 +133,7 @@ functions
     in checkPoolSpec(spec, schema) = <NonFlatColumn>
   post RESULT;
 
+  -- 定律：未按 64B 块对齐或列偏移未按 8B 对齐的段规格恒被拒为 MisalignedLayout
   -- REQ-1
   law_misalignedBlockRejected : nat +> bool
   law_misalignedBlockRejected(colId) ==
@@ -145,6 +144,7 @@ functions
        checkPoolSpec(badOffset, schema) = <MisalignedLayout>
   post RESULT;
 
+  -- 定律：段序号滑出环形保留窗口后随 headSeq 推进不可逆淘汰
   -- REQ-3
   law_ringEvictionIrreversible : nat * nat1 * nat +> bool
   law_ringEvictionIrreversible(headSeq, ringSlots, segSeq) ==
@@ -154,13 +154,20 @@ functions
     not inRingWindow(segSeq + ringSlots + 1, ringSlots, segSeq)
   post RESULT;
 
+  -- 定律：布局指纹严格区分行步长、每段行数与列物理类型变化，绝不发生跨字段碰撞
   -- REQ-1
-  law_digestDistinguishesStride : nat * nat1 +> bool
-  law_digestDistinguishesStride(colId, delta) ==
-    let cols : seq1 of ColSpec = [mk_ColSpec(colId, <F64>, 0)],
-        s1 : SegmentSpec = mk_SegmentSpec(cols, 8, 8, 2, 100, <StrictHalt>, 8),
-        s2 : SegmentSpec = mk_SegmentSpec(cols, 8 + delta, 8, 2, 100, <StrictHalt>, 8)
-    in deriveLayoutDigest(s1) <> deriveLayoutDigest(s2)
+  law_fingerprintDistinguishesLayout : nat * nat1 +> bool
+  law_fingerprintDistinguishesLayout(colId, delta) ==
+    let f64Col : seq1 of ColSpec = [mk_ColSpec(colId, <F64>, 0)],
+        i64Col : seq1 of ColSpec = [mk_ColSpec(colId, <I64>, 0)],
+        sBase : SegmentSpec = mk_SegmentSpec(f64Col, 8, 8, 2, 100, <StrictHalt>, 8),
+        sStride : SegmentSpec = mk_SegmentSpec(f64Col, 8 + delta, 8, 2, 100, <StrictHalt>, 8),
+        sRows : SegmentSpec = mk_SegmentSpec(f64Col, 8, 8 + delta, 2, 100, <StrictHalt>, 8),
+        sType : SegmentSpec = mk_SegmentSpec(i64Col, 8, 8, 2, 100, <StrictHalt>, 8)
+    in deriveLayoutFingerprint(sBase) <> deriveLayoutFingerprint(sStride) and
+       deriveLayoutFingerprint(sBase) <> deriveLayoutFingerprint(sRows) and
+       deriveLayoutFingerprint(sBase) <> deriveLayoutFingerprint(sType) and
+       deriveLayoutFingerprint(sStride) <> deriveLayoutFingerprint(sRows)
   post RESULT;
 
 end hpc_segment
