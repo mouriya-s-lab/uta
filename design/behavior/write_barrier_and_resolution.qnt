@@ -1,17 +1,20 @@
-// 标题：写边界屏障、崩溃恢复与结果归因
-// 担心：在发送前、发送后或回执前任意间隙发生中枢崩溃或网络丢包时，外部写可能：
+// 标题：写边界屏障、信封门禁、崩溃恢复与结果归因
+// 担心：在发送前、发送后或回执前任意间隙发生中枢崩溃或网络丢包，或上游规则与衍生品载荷不完整时，外部写可能：
 // （1）未落屏障就发出或崩溃重启后重发导致外部场所双倍执行（REQ-1、REQ-2）；
-// （2）在同通道未决写尚未收敛或放弃时穿插第二笔普通写（REQ-1）；
-// （3）CancelHead 撤单获场所受理后误将原未决单判为未成交（REQ-1）；
-// （4）人工 Abandon 解除通道阻塞后伪造未执行终态，导致迟到的上游成交回报无法归因（REQ-1）。
+// （2）未安装有效信封映射规则、或嵌入式衍生品缺少特殊字段仍越过写屏障发往外部场所（REQ-2）；
+// （3）在同通道未决写尚未收敛或放弃时穿插第二笔普通写（REQ-1）；
+// （4）CancelHead 撤单获场所受理后误将原未决单判为未成交（REQ-1）；
+// （5）人工 Abandon 解除通道阻塞后伪造未执行终态，导致迟到的上游成交回报无法归因（REQ-1）。
 // 盒子：中枢写边界 participant_hub（可崩溃重启）、外部交易场所与上游接入 participant_venue、
 // 操作员 participant_operator、崩溃环境 participant_crashEnv，以及契约盒子
 // uta_hub_integrationRegistry、uta_observationStore、uta_hub_writeBoundary；
-// 正常写与撤单均沿“准入 → 能力核查 → 落持久屏障 → 发出在途信封 → 场所执行 → 回执或观察回报/取证收敛”顺接，
+// 正常写与撤单均沿“准入绑定信封草稿 → 在线能力与信封门禁核查 → 落持久屏障 → 发出在途信封 → 场所执行 → 回执或观察回报/取证收敛”顺接，
 // 先后仅来自延迟线上的值，不为实体记录阶段或进度。
 module write_barrier_and_resolution {
   import contract.* from "../.gen/contract"
   import Vdm.* from "../.gen/contract"
+  import envelope_mapping as Env from "../.gen/contract"
+  import retractable_delta as Delta from "../.gen/contract"
   import uta_hub_integrationRegistry as Reg from "../.gen/contract"
   import uta_observationStore as Obs from "../.gen/contract"
   import uta_hub_writeBoundary as WB from "../.gen/contract"
@@ -19,25 +22,56 @@ module write_barrier_and_resolution {
   pure val SRC: Reg::SourceId = "src1"
   pure val CAP_WRITE: Reg::CapKey = "cap_write"
   pure val REPORT_STREAM: Reg::StreamKey = "stream_exec"
+  pure val REPORT_EPOCH: int = 1
   pure val GAP_POS: Obs::PosId = "pos0"
   pure val REPORT_POS_IDS: Set[Obs::PosId] = Set("p1", "p2", "p3")
   pure val LANES: Set[WB::LaneKey] = Set("lane1")
-  pure val ATTEMPTS: Set[WB::AttemptId] = Set("a1", "a2", "a3")
+  pure val ATTEMPTS: Set[WB::AttemptId] = Set("a1", "a2", "a3", "a4")
+
+  // 上游写信封映射规则与三类典型草稿载荷（独立商品、缺特殊字段衍生品、完整衍生品）
+  pure val ENV_RULE: Env::EnvelopeRule = {
+    schemaVer: 1,
+    anchorFields: Set(1),
+    derivativeFields: Set(10),
+    injectedTags: Set(100),
+  }
+  pure val DRAFT_STANDALONE: Env::EnvelopeDraft = {
+    schemaVer: 1,
+    mode: Env::ContractMode_StandaloneInstrument,
+    presentFields: Set(1),
+    sourceTags: Set(200),
+  }
+  pure val DRAFT_DERIV_MISSING: Env::EnvelopeDraft = {
+    schemaVer: 1,
+    mode: Env::ContractMode_EmbeddedDerivative,
+    presentFields: Set(1),
+    sourceTags: Set(200),
+  }
+  pure val DRAFT_DERIV_OK: Env::EnvelopeDraft = {
+    schemaVer: 1,
+    mode: Env::ContractMode_EmbeddedDerivative,
+    presentFields: Set(1, 10),
+    sourceTags: Set(200),
+  }
+  pure val DRAFTS: Set[Env::EnvelopeDraft] = Set(DRAFT_STANDALONE, DRAFT_DERIV_MISSING, DRAFT_DERIV_OK)
 
   // 契约盒子反馈线（持久化，跨崩溃保留）。
-  var reg: Reg::Registry // 上游能力注册表
-  var obs: Obs::Journal // 观察日志存储
+  var reg: Reg::Registry // 上游能力与信封规则注册表
+  var obs: Obs::Journal // 可撤回观察日志存储
   var wb: WB::Boundary // 外部写边界
 
   // 中枢运行代次：崩溃重启递增。
   var hubEpoch: int // 中枢运行代次
 
   // 中枢进程内传递线（崩溃时清空）。
-  var toCheckCap: Set[WB::AttemptId] // 待核查在线能力
+  var toCheckGate: Set[WB::AttemptId] // 待核查在线能力与信封门禁
   var toBarrier: Set[WB::AttemptId] // 待落持久写屏障
-  var toExpire: Set[WB::AttemptId] // 不支持待失效为未发出
+  var toExpire: Set[WB::AttemptId] // 门禁拒绝待失效为未发出
   var toDispatch: Set[WB::AttemptId] // 已落屏障待发往场所
   var awaitingReceipt: Set[WB::AttemptId] // 等待同步回执
+
+  // 已准入写尝试绑定的不可变信封草稿载荷（跨崩溃保留）。
+  var attemptDraft: WB::AttemptId -> Env::EnvelopeDraft // 尝试绑定的信封草稿
 
   // 跨进程与跨网络延迟线（跨崩溃保留）。
   var inflightToVenue: Set[(WB::AttemptId, int)] // 在途外部写信封
@@ -57,13 +91,46 @@ module write_barrier_and_resolution {
   def streamOpened: bool =
     obs.streamOf.keys().exists(p => obs.streamOf.get(p) == REPORT_STREAM)
 
+  // 与 envelope_mapping::validateEnvelope 对齐的纯校验投影（由回放在原样 VDM 中复核）
+  pure def evalEnvelope(rule: Env::EnvelopeRule, draft: Env::EnvelopeDraft): Env::MappingCheck =
+    if (draft.schemaVer != rule.schemaVer)
+      Env::MappingCheck_VersionMismatch
+    else if (not(rule.anchorFields.subseteq(draft.presentFields)))
+      Env::MappingCheck_MissingAnchorField
+    else if (draft.mode == Env::ContractMode_EmbeddedDerivative and rule.derivativeFields == Set())
+      Env::MappingCheck_MissingDerivativeRule
+    else if (draft.mode == Env::ContractMode_EmbeddedDerivative and not(rule.derivativeFields.subseteq(draft.presentFields)))
+      Env::MappingCheck_MissingDerivativeField
+    else
+      Env::MappingCheck_EnvelopeValid
+
+  // 与 uta_hub_integrationRegistry::checkWriteGate 对齐的门禁判定投影
+  pure def evalWriteGate(r: Reg::Registry, src: Reg::SourceId, req: Reg::WriteGateReq): Reg::GateVerdict =
+    if (not(src.in(r.live.keys())))
+      Reg::GateVerdict_GateUnavailable
+    else if (not(req.cap.in(r.live.get(src).keys())) or r.live.get(src).get(req.cap) == Reg::CapVerdict_Unknown)
+      Reg::GateVerdict_GateUnknown
+    else if (r.live.get(src).get(req.cap) == Reg::CapVerdict_Unsupported)
+      Reg::GateVerdict_GateUnsupported
+    else if (not(src.in(r.envelopeRules.keys())) or not(req.cap.in(r.envelopeRules.get(src).keys())))
+      Reg::GateVerdict_GateUnmapped
+    else
+      Reg::GateVerdict_MappingCheck(evalEnvelope(r.envelopeRules.get(src).get(req.cap), req.draft))
+
   // ---------- 契约盒子的反馈线按 VDM post 前进 ----------
   pure def regAfter(s: Reg::Registry, call: Call): Reg::Registry = match call {
     | uta_hub_integrationRegistry(op) => match op {
         | openSession(a) => { ...s, live: s.live.put(a.src, a.caps), latest: s.latest.put(a.src, a.caps) }
         | closeSession(a) => { ...s, live: without(s.live, a.src) }
-        | installMapping(a) => { ...s, mappings: s.mappings.put(a.src, a.mid) }
+        | publishReadSchema(a) => { ...s, readSchemas: s.readSchemas.put(a.sk, a.schema) }
+        | queryReadSchema(_) => s
+        | installEnvelopeRule(a) =>
+            val inner =
+              if (a.src.in(s.envelopeRules.keys())) s.envelopeRules.get(a.src).put(a.cap, a.rule)
+              else Map(a.cap -> a.rule)
+            { ...s, envelopeRules: s.envelopeRules.put(a.src, inner) }
         | queryCapability(_) => s
+        | checkWriteGate(_) => s
       }
     | _ => s
   }
@@ -73,12 +140,16 @@ module write_barrier_and_resolution {
         | openEpoch(a) => {
             ...s,
             streamOf: s.streamOf.put(a.gapPos, a.sk),
-            activePos: s.activePos.filter(p => s.streamOf.get(p) != a.sk),
+            epochOf: s.epochOf.put(a.gapPos, a.nextEpoch),
+            signOf: s.signOf.put(a.gapPos, Delta::DeltaSign_Plus),
+            liveEpochPos: s.liveEpochPos.filter(p => s.streamOf.get(p) != a.sk),
           }
-        | appendObs(a) => {
+        | appendPlus(a) => {
             ...s,
             streamOf: s.streamOf.put(a.pos, a.sk),
-            activePos: s.activePos.union(Set(a.pos)),
+            epochOf: s.epochOf.put(a.pos, a.epoch),
+            signOf: s.signOf.put(a.pos, Delta::DeltaSign_Plus),
+            liveEpochPos: s.liveEpochPos.union(Set(a.pos)),
           }
         | _ => s
       }
@@ -114,7 +185,7 @@ module write_barrier_and_resolution {
   }
 
   action hubWiresUnchanged = all {
-    toCheckCap' = toCheckCap,
+    toCheckGate' = toCheckGate,
     toBarrier' = toBarrier,
     toExpire' = toExpire,
     toDispatch' = toDispatch,
@@ -138,11 +209,12 @@ module write_barrier_and_resolution {
     obs' = Obs::initial,
     wb' = WB::initial,
     hubEpoch' = 0,
-    toCheckCap' = Set(),
+    toCheckGate' = Set(),
     toBarrier' = Set(),
     toExpire' = Set(),
     toDispatch' = Set(),
     awaitingReceipt' = Set(),
+    attemptDraft' = Map(),
     inflightToVenue' = Set(),
     inflightReceipts' = Set(),
     inflightProbes' = Set(),
@@ -158,6 +230,7 @@ module write_barrier_and_resolution {
     not(SRC.in(reg.live.keys())),
     hubEpoch' = hubEpoch,
     hubWiresUnchanged,
+    attemptDraft' = attemptDraft,
     networkWiresUnchanged,
     venueDataUnchanged,
     commit(uta_hub_integrationRegistry(Reg::openSession({ src: SRC, caps: caps }))),
@@ -168,31 +241,34 @@ module write_barrier_and_resolution {
     SRC.in(reg.live.keys()),
     hubEpoch' = hubEpoch,
     hubWiresUnchanged,
+    attemptDraft' = attemptDraft,
     networkWiresUnchanged,
     venueDataUnchanged,
     commit(uta_hub_integrationRegistry(Reg::closeSession({ src: SRC }))),
   }
 
-  // 开启回报观察流：为执行回报观察流建立初始代次锚点。
+  // 开启回报观察流：REQ-3：为执行回报观察流建立初始纪元锚点。
   action venueOpenObsStream: bool = all {
     not(GAP_POS.in(obs.streamOf.keys())),
     hubEpoch' = hubEpoch,
     hubWiresUnchanged,
+    attemptDraft' = attemptDraft,
     networkWiresUnchanged,
     venueDataUnchanged,
-    commit(uta_observationStore(Obs::openEpoch({ sk: REPORT_STREAM, gapPos: GAP_POS }))),
+    commit(uta_observationStore(Obs::openEpoch({ sk: REPORT_STREAM, nextEpoch: REPORT_EPOCH, gapPos: GAP_POS }))),
   }
 
-  // ---------- 写边界准入、屏障与发出 ----------
-  // 普通写准入：REQ-1：仅当通道内既有尝试全部收敛或已放弃时准入新普通写，否则返回通道阻塞。
-  action hubAdmitNormal(a: WB::AttemptId, ln: WB::LaneKey): bool = all {
+  // ---------- 写边界准入、信封门禁、屏障与发出 ----------
+  // 普通写准入：REQ-1、REQ-2：仅当通道内既有尝试全部收敛或已放弃时准入新普通写并绑定信封草稿，否则返回通道阻塞。
+  action hubAdmitNormal(a: WB::AttemptId, ln: WB::LaneKey, draft: Env::EnvelopeDraft): bool = all {
     not(a.in(wb.laneOf.keys())),
     val laneClear = wb.laneOf.keys().forall(x =>
       wb.laneOf.get(x) == ln implies (x.in(wb.outcomes.keys()) or x.in(wb.abandoned))
     )
     val verdict = if (laneClear) WB::AdmitVerdict_Admitted else WB::AdmitVerdict_LaneBlocked
     all {
-      toCheckCap' = if (verdict == WB::AdmitVerdict_Admitted) toCheckCap.union(Set(a)) else toCheckCap,
+      toCheckGate' = if (verdict == WB::AdmitVerdict_Admitted) toCheckGate.union(Set(a)) else toCheckGate,
+      attemptDraft' = if (verdict == WB::AdmitVerdict_Admitted) attemptDraft.put(a, draft) else attemptDraft,
       toBarrier' = toBarrier,
       toExpire' = toExpire,
       toDispatch' = toDispatch,
@@ -204,47 +280,58 @@ module write_barrier_and_resolution {
     }
   }
 
-  // 核查在线写能力：REQ-2：仅当上游在线写能力为 Available 时进入落屏障，Unsupported 则转入未发出失效。
-  action hubCheckCap(a: WB::AttemptId): bool = all {
-    a.in(toCheckCap),
+  // 核查在线写能力与信封门禁：REQ-2：仅当返回 EnvelopeValid 时进入落屏障；Unavailable/Unknown/Unmapped 保持挂起等待；Unsupported 或任意信封校验失败转入未发出失效。
+  action hubCheckWriteGate(a: WB::AttemptId): bool = all {
+    a.in(toCheckGate),
     a.in(wb.laneOf.keys()),
+    a.in(attemptDraft.keys()),
     not(a.in(wb.barriers)),
     not(a.in(wb.outcomes.keys())),
-    val verdict =
-      if (not(SRC.in(reg.live.keys()))) Reg::CapVerdict_Unavailable
-      else if (CAP_WRITE.in(reg.live.get(SRC).keys())) reg.live.get(SRC).get(CAP_WRITE)
-      else Reg::CapVerdict_Unknown
+    val req: Reg::WriteGateReq = { cap: CAP_WRITE, draft: attemptDraft.get(a) }
+    val verdict = evalWriteGate(reg, SRC, req)
+    val isPassed = verdict == Reg::GateVerdict_MappingCheck(Env::MappingCheck_EnvelopeValid)
+    val isWaiting =
+      verdict == Reg::GateVerdict_GateUnavailable or
+      verdict == Reg::GateVerdict_GateUnknown or
+      verdict == Reg::GateVerdict_GateUnmapped
+    val isRejected = not(isPassed) and not(isWaiting)
     all {
-      toCheckCap' =
-        if (verdict == Reg::CapVerdict_Available or verdict == Reg::CapVerdict_Unsupported)
-          toCheckCap.exclude(Set(a))
-        else toCheckCap,
-      toBarrier' = if (verdict == Reg::CapVerdict_Available) toBarrier.union(Set(a)) else toBarrier,
-      toExpire' = if (verdict == Reg::CapVerdict_Unsupported) toExpire.union(Set(a)) else toExpire,
+      toCheckGate' = if (isWaiting) toCheckGate else toCheckGate.exclude(Set(a)),
+      toBarrier' = if (isPassed) toBarrier.union(Set(a)) else toBarrier,
+      toExpire' = if (isRejected) toExpire.union(Set(a)) else toExpire,
       toDispatch' = toDispatch,
       awaitingReceipt' = awaitingReceipt,
+      attemptDraft' = attemptDraft,
       hubEpoch' = hubEpoch,
       networkWiresUnchanged,
       venueDataUnchanged,
-      commit(uta_hub_integrationRegistry(Reg::queryCapability({ src: SRC, cap: CAP_WRITE, result: verdict }))),
+      commit(uta_hub_integrationRegistry(Reg::checkWriteGate({ src: SRC, req: req, result: verdict }))),
     }
   }
 
-  // 落持久写屏障：REQ-1、REQ-2：在发出外部写前持久化屏障记录，阻断重启后的重复发送。
+  // 落持久写屏障：REQ-1、REQ-2：凭已安装的信封映射规则与已绑定草稿持久化写屏障，阻断重启重发与非法载荷越界。
   action hubRecordBarrier(a: WB::AttemptId): bool = all {
     a.in(toBarrier),
     a.in(wb.laneOf.keys()),
+    a.in(attemptDraft.keys()),
+    SRC.in(reg.envelopeRules.keys()),
+    CAP_WRITE.in(reg.envelopeRules.get(SRC).keys()),
     not(a.in(wb.barriers)),
     not(a.in(wb.outcomes.keys())),
-    toBarrier' = toBarrier.exclude(Set(a)),
-    toDispatch' = toDispatch.union(Set(a)),
-    toCheckCap' = toCheckCap,
-    toExpire' = toExpire,
-    awaitingReceipt' = awaitingReceipt,
-    hubEpoch' = hubEpoch,
-    networkWiresUnchanged,
-    venueDataUnchanged,
-    commit(uta_hub_writeBoundary(WB::recordBarrier({ a: a }))),
+    val rule = reg.envelopeRules.get(SRC).get(CAP_WRITE)
+    val draft = attemptDraft.get(a)
+    all {
+      toBarrier' = toBarrier.exclude(Set(a)),
+      toDispatch' = toDispatch.union(Set(a)),
+      toCheckGate' = toCheckGate,
+      toExpire' = toExpire,
+      awaitingReceipt' = awaitingReceipt,
+      attemptDraft' = attemptDraft,
+      hubEpoch' = hubEpoch,
+      networkWiresUnchanged,
+      venueDataUnchanged,
+      commit(uta_hub_writeBoundary(WB::recordBarrier({ a: a, rule: rule, draft: draft }))),
+    }
   }
 
   // 发出可写信封：REQ-1、REQ-2：仅对已落屏障的尝试发出一次在途可写信封，附带当前中枢运行代次。
@@ -253,9 +340,10 @@ module write_barrier_and_resolution {
     toDispatch' = toDispatch.exclude(Set(a)),
     awaitingReceipt' = awaitingReceipt.union(Set(a)),
     inflightToVenue' = inflightToVenue.union(Set((a, hubEpoch))),
-    toCheckCap' = toCheckCap,
+    toCheckGate' = toCheckGate,
     toBarrier' = toBarrier,
     toExpire' = toExpire,
+    attemptDraft' = attemptDraft,
     hubEpoch' = hubEpoch,
     inflightReceipts' = inflightReceipts,
     inflightProbes' = inflightProbes,
@@ -264,17 +352,18 @@ module write_barrier_and_resolution {
     commit(NoCall),
   }
 
-  // 未落屏障失效收敛：REQ-1：因能力不支持或屏障前崩溃而未落屏障的尝试诚实收敛为 NotSent。
+  // 未落屏障失效收敛：REQ-1、REQ-2：因能力不支持、信封衍生品缺字段被拒或屏障前崩溃而未落屏障的尝试诚实收敛为 NotSent。
   action hubExpireUnbarriered(a: WB::AttemptId): bool = all {
     a.in(wb.laneOf.keys()),
     not(a.in(wb.barriers)),
     not(a.in(wb.outcomes.keys())),
-    a.in(toExpire) or (not(a.in(toCheckCap)) and not(a.in(toBarrier))),
+    a.in(toExpire) or (not(a.in(toCheckGate)) and not(a.in(toBarrier))),
     toExpire' = toExpire.exclude(Set(a)),
-    toCheckCap' = toCheckCap,
+    toCheckGate' = toCheckGate,
     toBarrier' = toBarrier,
     toDispatch' = toDispatch,
     awaitingReceipt' = awaitingReceipt,
+    attemptDraft' = attemptDraft,
     hubEpoch' = hubEpoch,
     networkWiresUnchanged,
     venueDataUnchanged,
@@ -293,13 +382,14 @@ module write_barrier_and_resolution {
       obsReportPayload' = obsReportPayload,
       inflightProbes' = inflightProbes,
       probeReplies' = probeReplies,
+      attemptDraft' = attemptDraft,
       hubEpoch' = hubEpoch,
       hubWiresUnchanged,
       commit(NoCall),
     }
   }
 
-  // 上游回流观察回报：REQ-2：场所将真实执行结果作为观察事件追加到观察日志。
+  // 上游回流观察回报：REQ-2、REQ-3：场所将真实执行结果作为正向增量观察事件追加到当前纪元观察日志。
   action venueEmitReport(a: WB::AttemptId, pos: Obs::PosId): bool = all {
     a.in(venueTruth.keys()),
     streamOpened,
@@ -307,10 +397,11 @@ module write_barrier_and_resolution {
     not(obsReportPayload.keys().exists(p => obsReportPayload.get(p)._1 == a)),
     obsReportPayload' = obsReportPayload.put(pos, (a, venueTruth.get(a))),
     venueTruth' = venueTruth,
+    attemptDraft' = attemptDraft,
     hubEpoch' = hubEpoch,
     hubWiresUnchanged,
     networkWiresUnchanged,
-    commit(uta_observationStore(Obs::appendObs({ sk: REPORT_STREAM, pos: pos }))),
+    commit(uta_observationStore(Obs::appendPlus({ sk: REPORT_STREAM, epoch: REPORT_EPOCH, pos: pos }))),
   }
 
   // 场所答复主动取证：当该尝试已无在途写信封时，按外部真值账本诚实答复 Executed、Rejected 或 Absent。
@@ -323,6 +414,7 @@ module write_barrier_and_resolution {
       probeReplies' = probeReplies.union(Set((a, reply))),
       inflightToVenue' = inflightToVenue,
       inflightReceipts' = inflightReceipts,
+      attemptDraft' = attemptDraft,
       hubEpoch' = hubEpoch,
       hubWiresUnchanged,
       venueDataUnchanged,
@@ -343,10 +435,11 @@ module write_barrier_and_resolution {
     all {
       inflightReceipts' = inflightReceipts.exclude(Set((a, truth, e))),
       awaitingReceipt' = awaitingReceipt.exclude(Set(a)),
-      toCheckCap' = toCheckCap,
+      toCheckGate' = toCheckGate,
       toBarrier' = toBarrier,
       toExpire' = toExpire,
       toDispatch' = toDispatch,
+      attemptDraft' = attemptDraft,
       inflightToVenue' = inflightToVenue,
       inflightProbes' = inflightProbes,
       probeReplies' = probeReplies,
@@ -356,9 +449,9 @@ module write_barrier_and_resolution {
     }
   }
 
-  // 凭观察回报归因收敛：REQ-1、REQ-2：即使曾发生崩溃、丢回执、CancelHead 或 Abandon，仍凭观察日志中的回报诚实收敛为 Found 或 Rejected。
+  // 凭观察回报归因收敛：REQ-1、REQ-2：即使曾发生崩溃、丢回执、CancelHead 或 Abandon，仍凭当前纪元净有效观察回报诚实收敛为 Found 或 Rejected。
   action hubReconcileFromObs(pos: Obs::PosId): bool = all {
-    pos.in(obs.activePos),
+    pos.in(obs.liveEpochPos),
     pos.in(obsReportPayload.keys()),
     val payload = obsReportPayload.get(pos)
     val a = payload._1
@@ -368,10 +461,11 @@ module write_barrier_and_resolution {
       a.in(wb.barriers),
       not(a.in(wb.outcomes.keys())),
       awaitingReceipt' = awaitingReceipt.exclude(Set(a)),
-      toCheckCap' = toCheckCap,
+      toCheckGate' = toCheckGate,
       toBarrier' = toBarrier,
       toExpire' = toExpire,
       toDispatch' = toDispatch,
+      attemptDraft' = attemptDraft,
       hubEpoch' = hubEpoch,
       networkWiresUnchanged,
       venueDataUnchanged,
@@ -390,6 +484,7 @@ module write_barrier_and_resolution {
     inflightToVenue' = inflightToVenue,
     inflightReceipts' = inflightReceipts,
     probeReplies' = probeReplies,
+    attemptDraft' = attemptDraft,
     hubEpoch' = hubEpoch,
     hubWiresUnchanged,
     venueDataUnchanged,
@@ -408,10 +503,11 @@ module write_barrier_and_resolution {
     all {
       probeReplies' = probeReplies.exclude(Set((a, reply))),
       awaitingReceipt' = awaitingReceipt.exclude(Set(a)),
-      toCheckCap' = toCheckCap,
+      toCheckGate' = toCheckGate,
       toBarrier' = toBarrier,
       toExpire' = toExpire,
       toDispatch' = toDispatch,
+      attemptDraft' = attemptDraft,
       inflightToVenue' = inflightToVenue,
       inflightReceipts' = inflightReceipts,
       inflightProbes' = inflightProbes,
@@ -421,7 +517,18 @@ module write_barrier_and_resolution {
     }
   }
 
-  // ---------- 操作员人工干预 ----------
+  // ---------- 操作员治理与人工干预 ----------
+  // 安装信封映射规则：REQ-2：操作员为上游写能力安装含锚点字段与嵌入式衍生品特殊字段的信封映射规则。
+  action opInstallEnvelopeRule: bool = all {
+    not(SRC.in(reg.envelopeRules.keys()) and CAP_WRITE.in(reg.envelopeRules.get(SRC).keys())),
+    hubEpoch' = hubEpoch,
+    hubWiresUnchanged,
+    attemptDraft' = attemptDraft,
+    networkWiresUnchanged,
+    venueDataUnchanged,
+    commit(uta_hub_integrationRegistry(Reg::installEnvelopeRule({ src: SRC, cap: CAP_WRITE, rule: ENV_RULE }))),
+  }
+
   // 发起队头撤单：REQ-1：对已过屏障且未决的队头发起 CancelHead 撤单尝试，仅准入撤单本身而不改写原单终态。
   action opAdmitCancelHead(a: WB::AttemptId, target: WB::AttemptId): bool = all {
     not(a.in(wb.laneOf.keys())),
@@ -439,7 +546,8 @@ module write_barrier_and_resolution {
       ))
     val verdict = if (canCancel) WB::AdmitVerdict_Admitted else WB::AdmitVerdict_LaneBlocked
     all {
-      toCheckCap' = if (verdict == WB::AdmitVerdict_Admitted) toCheckCap.union(Set(a)) else toCheckCap,
+      toCheckGate' = if (verdict == WB::AdmitVerdict_Admitted) toCheckGate.union(Set(a)) else toCheckGate,
+      attemptDraft' = if (verdict == WB::AdmitVerdict_Admitted) attemptDraft.put(a, DRAFT_STANDALONE) else attemptDraft,
       toBarrier' = toBarrier,
       toExpire' = toExpire,
       toDispatch' = toDispatch,
@@ -458,6 +566,7 @@ module write_barrier_and_resolution {
     not(a.in(wb.abandoned)),
     hubEpoch' = hubEpoch,
     hubWiresUnchanged,
+    attemptDraft' = attemptDraft,
     networkWiresUnchanged,
     venueDataUnchanged,
     commit(uta_hub_writeBoundary(WB::abandonWaiting({ a: a }))),
@@ -466,13 +575,14 @@ module write_barrier_and_resolution {
   // ---------- 崩溃环境 ----------
   // 中枢崩溃重启：递增运行代次并清空进程内瞬态发送线，保留持久化契约盒子、屏障记录与在途网络信封。
   action crash: bool = all {
-    toCheckCap.size() > 0 or toBarrier.size() > 0 or toDispatch.size() > 0 or awaitingReceipt.size() > 0,
+    toCheckGate.size() > 0 or toBarrier.size() > 0 or toDispatch.size() > 0 or awaitingReceipt.size() > 0,
     hubEpoch' = hubEpoch + 1,
-    toCheckCap' = Set(),
+    toCheckGate' = Set(),
     toBarrier' = Set(),
     toExpire' = Set(),
     toDispatch' = Set(),
     awaitingReceipt' = Set(),
+    attemptDraft' = attemptDraft,
     networkWiresUnchanged,
     venueDataUnchanged,
     commit(NoCall),
@@ -481,7 +591,7 @@ module write_barrier_and_resolution {
   // ---------- 参与者：每一步由谁执行；中枢写边界可崩溃重启 ----------
   // 中枢写边界
   pure val participant_hub = Set(
-    "hubAdmitNormal", "hubCheckCap", "hubRecordBarrier", "hubSendToVenue",
+    "hubAdmitNormal", "hubCheckWriteGate", "hubRecordBarrier", "hubSendToVenue",
     "hubExpireUnbarriered", "hubReceiveReceipt", "hubReconcileFromObs",
     "hubProbeVenue", "hubSettleFromProbe"
   )
@@ -492,7 +602,7 @@ module write_barrier_and_resolution {
     "venueProcessWrite", "venueEmitReport", "venueAnswerProbe"
   )
   // 操作员
-  pure val participant_operator = Set("opAdmitCancelHead", "opAbandonWaiting")
+  pure val participant_operator = Set("opInstallEnvelopeRule", "opAdmitCancelHead", "opAbandonWaiting")
   // 崩溃环境
   pure val participant_crashEnv = Set("crash")
 
@@ -500,21 +610,23 @@ module write_barrier_and_resolution {
     nondet ln = LANES.oneOf()
     nondet a = ATTEMPTS.oneOf()
     nondet target = ATTEMPTS.oneOf()
+    nondet draft = DRAFTS.oneOf()
     nondet pos = REPORT_POS_IDS.oneOf()
     nondet execOk = Set(true, false).oneOf()
     nondet deliverReceipt = Set(true, false).oneOf()
     nondet env = inflightToVenue.union(Set(("", -1))).oneOf()
     nondet rcpt = inflightReceipts.union(Set(("", "", -1))).oneOf()
     nondet pr = probeReplies.union(Set(("", ""))).oneOf()
-    nondet roll = 1.to(8).oneOf()
+    nondet roll = 1.to(10).oneOf()
     any {
       venueOpenSession(Map(CAP_WRITE -> Reg::CapVerdict_Available)),
       all { roll == 1, venueOpenSession(Map(CAP_WRITE -> Reg::CapVerdict_Unsupported)) },
       all { roll == 2, venueOpenSession(Map()) },
       all { roll == 3, venueCloseSession },
+      opInstallEnvelopeRule,
       venueOpenObsStream,
-      hubAdmitNormal(a, ln),
-      hubCheckCap(a),
+      hubAdmitNormal(a, ln, draft),
+      hubCheckWriteGate(a),
       hubRecordBarrier(a),
       hubSendToVenue(a),
       hubExpireUnbarriered(a),
@@ -526,8 +638,8 @@ module write_barrier_and_resolution {
       venueAnswerProbe(a),
       hubSettleFromProbe(pr._1, pr._2),
       opAdmitCancelHead(a, target),
-      all { roll <= 2, opAbandonWaiting(a) },
-      all { roll <= 2, hubEpoch < 2, crash },
+      all { roll == 5, opAbandonWaiting(a) },
+      all { roll == 6 or roll == 7, hubEpoch < 2, crash },
     }
   }
 
@@ -582,23 +694,40 @@ module write_barrier_and_resolution {
       ).size() <= 1
     )
 
+  // 屏障与场所执行均满足信封与衍生品特殊字段完整性：REQ-2：凡进入写屏障或外部场所真值账本的尝试，必已安装有效信封映射规则且绑定草稿通过锚点与嵌入式衍生品特殊字段校验（缺字段衍生品绝不越障或发出）。
+  val barrierEnvelopeAndDerivativeValid =
+    wb.barriers.union(venueTruth.keys()).forall(a =>
+      SRC.in(reg.envelopeRules.keys()) and
+      CAP_WRITE.in(reg.envelopeRules.get(SRC).keys()) and
+      a.in(attemptDraft.keys()) and
+      val rule = reg.envelopeRules.get(SRC).get(CAP_WRITE)
+      val draft = attemptDraft.get(a)
+      all {
+        evalEnvelope(rule, draft) == Env::MappingCheck_EnvelopeValid,
+        draft != DRAFT_DERIV_MISSING,
+      }
+    )
+
   val safety =
     barrierBeforeSendAndAtMostOnce and
     outcomeHonestToVenueTruth and
     cancelHeadNeverFalsifiesOriginal and
-    abandonHonestAndLaneExclusive
+    abandonHonestAndLaneExclusive and
+    barrierEnvelopeAndDerivativeValid
 
   // ---------- 覆盖目标：证明模型确实走到了关键交错 ----------
-  // 屏障前崩溃失效为未发出：REQ-1：准入未落屏障时发生崩溃，重启后走 expireUnbarriered 记为 NotSent 且场所无执行。
+  // 屏障前崩溃失效为未发出：REQ-1：合法草稿准入未落屏障时发生崩溃，重启后走 expireUnbarriered 记为 NotSent 且场所无执行。
   val witnessCrashBeforeBarrierExpiresNotSent =
     hubEpoch > 0 and
     (not(SRC.in(reg.latest.keys())) or reg.latest.get(SRC) == Map(CAP_WRITE -> Reg::CapVerdict_Available)) and
     wb.outcomes.keys().exists(a =>
       wb.outcomes.get(a) == WB::WriteOutcome_NotSent and
       not(a.in(wb.barriers)) and
-      not(a.in(venueTruth.keys()))
+      not(a.in(venueTruth.keys())) and
+      a.in(attemptDraft.keys()) and
+      attemptDraft.get(a) != DRAFT_DERIV_MISSING
     )
-  pure val maxSteps_witnessCrashBeforeBarrierExpiresNotSent = 30
+  pure val maxSteps_witnessCrashBeforeBarrierExpiresNotSent = 35
 
   // 屏障后崩溃凭观察回报归因：REQ-1、REQ-2：落屏障发包后发生崩溃且丢回执，重启后凭观察日志回报归因收敛为 Found。
   val witnessCrashAfterBarrierReconcilesFound =
@@ -610,9 +739,9 @@ module write_barrier_and_resolution {
       not(a.in(wb.abandoned)) and
       a.in(venueTruth.keys()) and
       venueTruth.get(a) == "Executed" and
-      obs.activePos.exists(p => p.in(obsReportPayload.keys()) and obsReportPayload.get(p)._1 == a)
+      obs.liveEpochPos.exists(p => p.in(obsReportPayload.keys()) and obsReportPayload.get(p)._1 == a)
     )
-  pure val maxSteps_witnessCrashAfterBarrierReconcilesFound = 40
+  pure val maxSteps_witnessCrashAfterBarrierReconcilesFound = 50
 
   // CancelHead 受理而原单已成交：REQ-1：队头未知时发起 CancelHead 获受理，而原单在场所已执行并最终凭回报收敛为 Found。
   val witnessCancelHeadAcceptedWhileOriginalExecuted =
@@ -625,7 +754,7 @@ module write_barrier_and_resolution {
       orig.in(wb.outcomes.keys()) and
       wb.outcomes.get(orig) == WB::WriteOutcome_Found
     )
-  pure val maxSteps_witnessCancelHeadAcceptedWhileOriginalExecuted = 50
+  pure val maxSteps_witnessCancelHeadAcceptedWhileOriginalExecuted = 80
 
   // Abandon 释放通道后新单成交且旧单迟到归因：REQ-1：放弃等待解除通道阻塞后第二笔普通单成功准入并成交，旧单随后经观察回报归因收敛为 Found。
   val witnessAbandonUnblocksAndLateReportAttributes =
@@ -635,7 +764,7 @@ module write_barrier_and_resolution {
       lastCall == uta_hub_writeBoundary(WB::settleOutcome({ a: oldA, out: WB::WriteOutcome_Found })) and
       oldA.in(wb.outcomes.keys()) and
       wb.outcomes.get(oldA) == WB::WriteOutcome_Found and
-      obs.activePos.exists(p => p.in(obsReportPayload.keys()) and obsReportPayload.get(p)._1 == oldA) and
+      obs.liveEpochPos.exists(p => p.in(obsReportPayload.keys()) and obsReportPayload.get(p)._1 == oldA) and
       wb.laneOf.keys().exists(newA =>
         newA != oldA and
         wb.laneOf.get(newA) == wb.laneOf.get(oldA) and
@@ -645,5 +774,27 @@ module write_barrier_and_resolution {
         (wb.outcomes.get(newA) == WB::WriteOutcome_Accepted or wb.outcomes.get(newA) == WB::WriteOutcome_Found)
       )
     )
-  pure val maxSteps_witnessAbandonUnblocksAndLateReportAttributes = 80
+  pure val maxSteps_witnessAbandonUnblocksAndLateReportAttributes = 90
+
+  // 嵌入式衍生品缺字段被拒且补齐后越障执行：REQ-2：漏带特殊字段的嵌入式衍生品经信封门禁被拒并诚实收敛为 NotSent，补齐特殊字段的嵌入式衍生品通过门禁落屏障并成功执行收敛。
+  val witnessEmbeddedDerivativeRejectedWhenMissingFieldAndAcceptedWhenComplete =
+    hubEpoch == 0 and
+    SRC.in(reg.envelopeRules.keys()) and
+    CAP_WRITE.in(reg.envelopeRules.get(SRC).keys()) and
+    wb.outcomes.keys().exists(badA =>
+      badA.in(attemptDraft.keys()) and
+      attemptDraft.get(badA) == DRAFT_DERIV_MISSING and
+      not(badA.in(wb.barriers)) and
+      not(badA.in(venueTruth.keys())) and
+      wb.outcomes.get(badA) == WB::WriteOutcome_NotSent
+    ) and
+    wb.outcomes.keys().exists(goodA =>
+      goodA.in(attemptDraft.keys()) and
+      attemptDraft.get(goodA) == DRAFT_DERIV_OK and
+      goodA.in(wb.barriers) and
+      goodA.in(venueTruth.keys()) and
+      venueTruth.get(goodA) == "Executed" and
+      (wb.outcomes.get(goodA) == WB::WriteOutcome_Accepted or wb.outcomes.get(goodA) == WB::WriteOutcome_Found)
+    )
+  pure val maxSteps_witnessEmbeddedDerivativeRejectedWhenMissingFieldAndAcceptedWhenComplete = 60
 }
