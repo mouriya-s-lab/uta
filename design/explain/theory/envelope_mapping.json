@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "carrier": "vdm",
+  "module": "envelope_mapping",
+  "items": {
+    "fn:law_embeddedDerivativeDemandsSpecialFields": {
+      "version": "sha256:0ebbc8b31314a77d",
+      "title": "定律：嵌入式衍生品强制特殊字段",
+      "summary": "同一规则下标准独立商品仅需锚点字段即可通过，而嵌入式衍生品缺少特殊字段必被拒绝、补齐后方可通过。",
+      "description": "验证锚点字段与衍生品特殊字段的分层语义：对标准独立商品不额外索要衍生品特殊字段；对嵌入式衍生品则强制校验特殊字段齐备，杜绝将其误当普通独立商品放行。"
+    },
+    "fn:law_projectTagsPreservesSourceAndInjected": {
+      "version": "sha256:762986381ba25d36",
+      "title": "定律：标签投影保真来源与注入标签",
+      "summary": "合法信封经标签投影后，上游来源标签与规则注入标签均完整保留在输出集合中。",
+      "description": "对任意来源标签 tSrc 与规则注入标签 tInj，在满足校验前提的规则与草稿上执行 projectTags 后，输出集合同时包含 tSrc 与 tInj，保证元数据打标既不丢失上游信息也不遗漏中枢注入标识。"
+    },
+    "fn:law_versionMismatchFailsClosed": {
+      "version": "sha256:bd944a6ee1379f25",
+      "title": "定律：模式版本失配恒失败封闭",
+      "summary": "只要规则与草稿的模式版本不一致，无论合约形态或字段覆盖情况如何，校验恒返回模式版本不匹配。",
+      "description": "对任意不相等的两个版本号 v1 与 v2，无论是字段齐全的标准独立商品草稿还是字段为空的嵌入式衍生品草稿，validateEnvelope 都优先且恒定返回 VersionMismatch，防止跨版本静默误解析。"
+    },
+    "fn:projectTags": {
+      "version": "sha256:6939c02ce6a79556",
+      "title": "信封标签合并投影",
+      "summary": "在信封校验通过的前提下，将上游来源标签与规则注入标签取并集输出为最终标签集合。",
+      "description": "前置条件强制要求 validateEnvelope 必须先返回 EnvelopeValid，保证绝不为非法或字段残缺的信封草稿生成下游元数据标签；投影结果同时保留上游来源标签（sourceTags）与规则注入标签（injectedTags）。"
+    },
+    "fn:validateEnvelope": {
+      "version": "sha256:adde44197f120291",
+      "title": "信封失败封闭校验",
+      "summary": "按版本一致、锚点字段完整、衍生品规则已配与衍生品特殊字段齐备的优先级依次检验信封草稿。",
+      "description": "采用严格的失败封闭顺序：首先检查草稿与规则的模式版本是否一致；其次检查规则要求的所有锚点字段是否均已存在；若合约形态为嵌入式衍生品，进一步检查规则是否配置了非空的衍生品特殊字段且草稿已完整携带这些字段；全部满足才返回信封校验通过。"
+    },
+    "module": {
+      "version": "sha256:6be99925aacae9ae",
+      "title": "信封映射与打标代数",
+      "summary": "定义上游交易信封的模式版本校验、标准商品与嵌入式衍生品字段完整性规则及标签投影代数。",
+      "description": "面对多家上游交易提供商差异化的接口载荷，本理论负责在构造可写信封前执行失败封闭（fail-closed）校验：核对模式版本、强制校验必填锚点字段、对不单独划设商品的嵌入式衍生品追加特殊字段校验，并在校验通过后将上游来源标签与规则注入标签合并投影。"
+    },
+    "type:ContractMode": {
+      "version": "sha256:fa97df7296bd9188",
+      "title": "合约形态",
+      "summary": "区分标准独立交易商品与通过特殊字段表达的嵌入式衍生品合约。",
+      "quotes": {
+        "StandaloneInstrument": "标准独立商品",
+        "EmbeddedDerivative": "嵌入式衍生品"
+      }
+    },
+    "type:EnvelopeDraft": {
+      "version": "sha256:bbcd7d5c00a6c839",
+      "title": "待校验信封草稿",
+      "summary": "承载上游输入经初步整理后的模式版本、合约形态、实际携带字段集合与上游来源标签集合。",
+      "description": "由适配器构造后送入 validateEnvelope 接受失败封闭校验，字段包括草稿声明的模式版本（schemaVer）、合约形态（mode）、已携带的字段号集合（presentFields）以及上游自带标签（sourceTags）。"
+    },
+    "type:EnvelopeRule": {
+      "version": "sha256:26380df26dc87a89",
+      "title": "信封映射规则",
+      "summary": "描述某一上游接入规则期望的模式版本、必填锚点字段、衍生品特殊字段以及需注入的元数据标签。",
+      "description": "包含规则期望的模式版本号（schemaVer）、至少一个必填锚点字段（anchorFields）、嵌入式衍生品要求的特殊字段集合（derivativeFields）与规则注入标签集合（injectedTags）。类型不变式约束锚点字段与衍生品特殊字段必须互斥，避免同一字段号同时承担两类语义。"
+    },
+    "type:MappingCheck": {
+      "version": "sha256:060f626c3317bd07",
+      "title": "信封校验判定",
+      "summary": "表示信封映射校验的最终结果：校验通过，或按固定优先级返回具体拒绝原因。",
+      "quotes": {
+        "EnvelopeValid": "信封校验通过",
+        "VersionMismatch": "模式版本不匹配",
+        "MissingAnchorField": "缺少必填锚点字段",
+        "MissingDerivativeRule": "缺少衍生品映射规则",
+        "MissingDerivativeField": "缺少衍生品特殊字段"
+      }
+    }
+  }
+}
