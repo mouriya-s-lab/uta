@@ -8,7 +8,7 @@ imports
       EffectTag renamed EffectTag
 exports
   types
-    ReqId; Principal; struct SubmitVerdict; struct ReqOutcome
+    ReqId; struct SubmitVerdict; struct ReqOutcome
   operations
     registerKind : EffectTag ==> ();
     submitRequest : ReqId * EffectTag ==> SubmitVerdict;
@@ -16,7 +16,6 @@ exports
 definitions
 types
   ReqId = token;
-  Principal = token;
   SubmitVerdict = <Accepted> | <Duplicate> | <Unhandled>;
   ReqOutcome = <Completed> | <Rejected>;
 

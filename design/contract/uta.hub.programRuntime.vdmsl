@@ -41,13 +41,13 @@ types
     env      : CompileEnv;
 
 state Programs of
-  streamsOf    : map ProgramId to (set of uta_hub_integrationRegistry`StreamKey)
-  effectsOf    : map ProgramId to (set of EffectTag)
-  checkpointOf : map ProgramId to Checkpoint
-  halted       : set of ProgramId
+  streamsOf   : map ProgramId to (set of uta_hub_integrationRegistry`StreamKey)
+  effectsOf   : map ProgramId to (set of EffectTag)
+  checkpoints : map ProgramId to (set of Checkpoint)
+  halted      : set of ProgramId
 inv mk_Programs(sts, effs, cps, hlt) ==
   dom sts = dom effs and
-  dom cps subset dom effs and
+  dom cps = dom effs and
   hlt subset dom effs
 init s == s = mk_Programs({|->}, {|->}, {|->}, {})
 end
@@ -57,17 +57,19 @@ operations
   -- REQ-3
   -- REQ-5
   loadProgram(p : ProgramId, spec : ProgramSpec) r : FoldVerdict
-  ext wr streamsOf, effectsOf
+  ext wr streamsOf, effectsOf, checkpoints
   pre p not in set dom effectsOf and
       dom spec.env.slotSchemas subset dom spec.bindings
   post let v = runFiveFolds(spec.expr, spec.root, spec.env) in
          if v = <FoldPassed>
          then r = <FoldPassed> and
               streamsOf = streamsOf~ munion {p |-> rng (foldRequiredSlots(spec.expr, spec.root) <: spec.bindings)} and
-              effectsOf = effectsOf~ munion {p |-> foldDeclaredEffects(spec.expr, spec.root)}
+              effectsOf = effectsOf~ munion {p |-> foldDeclaredEffects(spec.expr, spec.root)} and
+              checkpoints = checkpoints~ munion {p |-> {}}
          else r = v and
               streamsOf = streamsOf~ and
-              effectsOf = effectsOf~;
+              effectsOf = effectsOf~ and
+              checkpoints = checkpoints~;
 
   -- REQ-1
   -- REQ-3
@@ -82,9 +84,13 @@ operations
   -- REQ-5
   advanceCheckpoint(p : ProgramId, nextCp : Checkpoint)
   ext rd effectsOf, halted
-      wr checkpointOf
-  pre p in set dom effectsOf and p not in set halted
-  post checkpointOf = checkpointOf~ ++ {p |-> nextCp};
+      wr checkpoints
+  pre p in set dom effectsOf and
+      p not in set halted and
+      p in set dom checkpoints and
+      nextCp not in set checkpoints(p)
+  post p in set dom checkpoints~ and
+       checkpoints = checkpoints~ ++ {p |-> (checkpoints~(p) union {nextCp})};
 
   -- REQ-1
   -- REQ-5

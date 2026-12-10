@@ -1,3 +1,4 @@
+-- 接入与映射治理契约盒子：维护上游在线会话能力、只读数据流模式与可写信封规则，经信封校验与标签投影门禁外部写请求；端口间先后由 design/behavior 持有。
 -- REQ-2
 module uta_hub_integrationRegistry
 imports
@@ -10,10 +11,11 @@ imports
       EnvelopeDraft renamed EnvelopeDraft;
       MappingCheck renamed MappingCheck
     functions
-      validateEnvelope : EnvelopeRule * EnvelopeDraft +> MappingCheck renamed validateEnvelope
+      validateEnvelope : EnvelopeRule * EnvelopeDraft +> MappingCheck renamed validateEnvelope;
+      projectTags : EnvelopeRule * EnvelopeDraft -> set of nat renamed projectTags
 exports
   types
-    SourceId; CapKey; StreamKey; struct CapVerdict; struct WriteGateReq; struct GateVerdict
+    SourceId; CapKey; StreamKey; struct CapVerdict; struct WriteGateReq; struct GateReady; struct GateVerdict
   operations
     openSession : SourceId * (map CapKey to CapVerdict) ==> ();
     closeSession : SourceId ==> ();
@@ -31,27 +33,26 @@ types
   WriteGateReq ::
     cap   : CapKey
     draft : EnvelopeDraft;
-  GateVerdict = <GateUnavailable> | <GateUnsupported> | <GateUnknown> | <GateUnmapped> | MappingCheck;
+  -- REQ-2
+  GateReady ::
+    tags : set of nat;
+  GateVerdict = <GateUnavailable> | <GateUnsupported> | <GateUnknown> | <GateUnmapped> | GateReady | MappingCheck;
 
 state Registry of
   live          : map SourceId to (map CapKey to CapVerdict)
-  latest        : map SourceId to (map CapKey to CapVerdict)
   readSchemas   : map StreamKey to StreamSchema
   envelopeRules : map SourceId to (map CapKey to EnvelopeRule)
-inv mk_Registry(lv, lt, -, -) ==
-  dom lv subset dom lt and
-  (forall s in set dom lv & lv(s) = lt(s)) and
-  (forall s in set dom lt & <Unavailable> not in set rng lt(s))
-init s == s = mk_Registry({|->}, {|->}, {|->}, {|->})
+inv mk_Registry(lv, -, -) ==
+  forall s in set dom lv & <Unavailable> not in set rng lv(s)
+init s == s = mk_Registry({|->}, {|->}, {|->})
 end
 
 operations
   -- REQ-2
   openSession(src : SourceId, caps : map CapKey to CapVerdict)
-  ext wr live, latest
+  ext wr live
   pre <Unavailable> not in set rng caps
-  post live = live~ ++ {src |-> caps} and
-       latest = latest~ ++ {src |-> caps};
+  post live = live~ ++ {src |-> caps};
 
   closeSession(src : SourceId)
   ext wr live
@@ -96,6 +97,10 @@ operations
          r = <GateUnmapped>) and
        ((src in set dom live and req.cap in set dom live(src) and live(src)(req.cap) = <Available> and
          src in set dom envelopeRules and req.cap in set dom envelopeRules(src)) =>
-         r = validateEnvelope(envelopeRules(src)(req.cap), req.draft));
+         let rule = envelopeRules(src)(req.cap),
+             mc = validateEnvelope(rule, req.draft) in
+           if mc = <EnvelopeValid>
+           then r = mk_GateReady(projectTags(rule, req.draft))
+           else r = mc);
 
 end uta_hub_integrationRegistry

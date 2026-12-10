@@ -1,4 +1,5 @@
--- 组合子有向无环值树、观察与效应双类型宇宙单向边及五个静态折叠纯值代数；精度停在字段物理契约、无环境墙钟、跨宇宙单向门禁、值类型与效应集静态推导及定长窗口容量校验。
+-- 组合子值树与五折静态校验：全局拓扑序（c < id）有向无环组合子图、观察与效应双宇宙单向边及五个静态折叠纯值代数。
+-- 精度停在字段物理契约、无环境墙钟、跨宇宙单向门禁、值类型与效应集静态推导及定长窗口容量校验。
 -- REQ-1
 -- REQ-3
 -- REQ-5
@@ -12,8 +13,6 @@ imports
       isFlatCol : ColType -> bool renamed isFlatCol
 exports
   types
-    struct Universe;
-    struct ValSort;
     struct ExtEffect;
     struct EffectTag;
     struct FoldFailure;
@@ -34,14 +33,8 @@ exports
     struct CombExpr;
     struct ValidCombDag
   functions
-    isAcyclicFrom : CombExpr * nat -> bool;
     foldRequiredSlots : ValidCombDag * nat -> set of nat;
-    foldFieldsOk : ValidCombDag * nat * (map nat to StreamSchema) -> bool;
-    foldClockless : ValidCombDag * nat -> bool;
-    foldUniverseOk : ValidCombDag * nat -> bool;
-    foldSort : ValidCombDag * nat -> [ValSort];
     foldDeclaredEffects : ValidCombDag * nat -> set of EffectTag;
-    foldPoolOk : ValidCombDag * nat * (map nat to nat1) -> bool;
     runFiveFolds : CombExpr * nat * CompileEnv -> FoldVerdict;
     runObsIndicatorFolds : CombExpr * nat * CompileEnv -> FoldVerdict;
     law_obsUniverseHasZeroEffects : ReduceOp * MathOp * CmpOp +> bool;
@@ -185,8 +178,8 @@ functions
     end;
 
   -- REQ-1
-  isAcyclicFrom : CombExpr * nat -> bool
-  isAcyclicFrom(expr, root) ==
+  isTopoDagFrom : CombExpr * nat -> bool
+  isTopoDagFrom(expr, root) ==
     root in set dom expr and
     expr <> {|->} and
     (forall id in set dom expr &
@@ -343,7 +336,7 @@ functions
   -- REQ-5
   runFiveFolds : CombExpr * nat * CompileEnv -> FoldVerdict
   runFiveFolds(expr, root, env) ==
-    if not isAcyclicFrom(expr, root)
+    if not isTopoDagFrom(expr, root)
     then <InvalidDag>
     elseif not foldFieldsOk(expr, root, env.slotSchemas)
     then <MissingField>
