@@ -1,0 +1,111 @@
+-- 信封映射与打标代数：定义独立商品与嵌入式衍生品信封规则、失败封闭校验、标签投影与代数定律。
+-- 精度停在版本一致、锚点与衍生品特殊字段完整性及源标签与注入标签并集；不展开单持有者身份与具体提供商载荷结构。
+-- REQ-2
+module envelope_mapping
+exports
+  types
+    struct ContractMode;
+    struct EnvelopeRule;
+    struct EnvelopeDraft;
+    struct MappingCheck
+  functions
+    validateEnvelope : EnvelopeRule * EnvelopeDraft +> MappingCheck;
+    projectTags : EnvelopeRule * EnvelopeDraft -> set of nat;
+    law_versionMismatchFailsClosed : nat1 * nat1 * nat +> bool;
+    law_embeddedDerivativeDemandsSpecialFields : nat1 * nat * nat +> bool;
+    law_projectTagsPreservesSourceAndInjected : nat * nat * nat +> bool
+definitions
+
+types
+  -- 合约形态：StandaloneInstrument=标准独立商品，EmbeddedDerivative=经特殊字段表达的嵌入式衍生品
+  -- REQ-2
+  ContractMode = <StandaloneInstrument> | <EmbeddedDerivative>;
+
+  -- 信封映射规则：锚点字段与衍生品特殊字段互斥，避免同一字段号同时承担两类语义
+  -- REQ-2
+  EnvelopeRule ::
+    schemaVer        : nat1          -- 规则期望的信封模式版本
+    anchorFields     : set1 of nat   -- 必填锚点字段集合
+    derivativeFields : set of nat    -- 嵌入式衍生品要求的特殊字段集合
+    injectedTags     : set of nat    -- 规则注入的元数据标签集合
+  inv r == r.anchorFields inter r.derivativeFields = {};
+
+  -- 待校验信封草稿：携带上游来源版本、合约形态、已存在字段与来源标签
+  -- REQ-2
+  EnvelopeDraft ::
+    schemaVer     : nat1          -- 草稿声明的模式版本
+    mode          : ContractMode  -- 合约形态
+    presentFields : set of nat    -- 草稿实际携带的字段号集合
+    sourceTags    : set of nat;   -- 上游自带的标签号集合
+
+  -- 信封校验判定：EnvelopeValid=校验通过，VersionMismatch=版本失配，MissingAnchorField=缺少锚点字段，MissingDerivativeRule=缺少衍生品规则，MissingDerivativeField=缺少衍生品特殊字段
+  -- REQ-2
+  MappingCheck = <EnvelopeValid>
+               | <VersionMismatch>
+               | <MissingAnchorField>
+               | <MissingDerivativeRule>
+               | <MissingDerivativeField>;
+
+functions
+  -- 按版本失配 -> 缺锚点字段 -> 缺衍生品规则 -> 缺衍生品特殊字段 -> 校验通过依次失败封闭判定
+  -- REQ-2
+  validateEnvelope : EnvelopeRule * EnvelopeDraft +> MappingCheck
+  validateEnvelope(rule, draft) ==
+    if draft.schemaVer <> rule.schemaVer then
+      <VersionMismatch>
+    elseif not (rule.anchorFields subset draft.presentFields) then
+      <MissingAnchorField>
+    elseif draft.mode = <EmbeddedDerivative> and rule.derivativeFields = {} then
+      <MissingDerivativeRule>
+    elseif draft.mode = <EmbeddedDerivative> and not (rule.derivativeFields subset draft.presentFields) then
+      <MissingDerivativeField>
+    else
+      <EnvelopeValid>;
+
+  -- 在信封校验通过前提下，将来源标签与规则注入标签合并投影
+  -- REQ-2
+  projectTags : EnvelopeRule * EnvelopeDraft -> set of nat
+  projectTags(rule, draft) ==
+    draft.sourceTags union rule.injectedTags
+  pre validateEnvelope(rule, draft) = <EnvelopeValid>;
+
+  -- 版本不等时无论合约形态与字段覆盖如何恒返回版本失配
+  -- REQ-2
+  law_versionMismatchFailsClosed : nat1 * nat1 * nat +> bool
+  law_versionMismatchFailsClosed(v1, v2, anchor) ==
+    let rule = mk_EnvelopeRule(v1, {anchor}, {}, {}),
+        standalone = mk_EnvelopeDraft(v2, <StandaloneInstrument>, {anchor}, {}),
+        derivative = mk_EnvelopeDraft(v2, <EmbeddedDerivative>, {}, {})
+    in
+      validateEnvelope(rule, standalone) = <VersionMismatch> and
+      validateEnvelope(rule, derivative) = <VersionMismatch>
+  pre v1 <> v2
+  post RESULT;
+
+  -- 同一规则下，独立商品仅需锚点字段即通过，嵌入式衍生品缺少特殊字段必被拒且补齐后通过
+  -- REQ-2
+  law_embeddedDerivativeDemandsSpecialFields : nat1 * nat * nat +> bool
+  law_embeddedDerivativeDemandsSpecialFields(ver, anchor, optField) ==
+    let rule = mk_EnvelopeRule(ver, {anchor}, {optField}, {}),
+        standalone = mk_EnvelopeDraft(ver, <StandaloneInstrument>, {anchor}, {}),
+        missingOpt = mk_EnvelopeDraft(ver, <EmbeddedDerivative>, {anchor}, {}),
+        completeOpt = mk_EnvelopeDraft(ver, <EmbeddedDerivative>, {anchor, optField}, {})
+    in
+      validateEnvelope(rule, standalone) = <EnvelopeValid> and
+      validateEnvelope(rule, missingOpt) = <MissingDerivativeField> and
+      validateEnvelope(rule, completeOpt) = <EnvelopeValid>
+  pre anchor <> optField
+  post RESULT;
+
+  -- 标签投影闭包同时保留来源标签与规则注入标签
+  -- REQ-2
+  law_projectTagsPreservesSourceAndInjected : nat * nat * nat +> bool
+  law_projectTagsPreservesSourceAndInjected(anchor, tSrc, tInj) ==
+    let rule = mk_EnvelopeRule(1, {anchor}, {}, {tInj}),
+        draft = mk_EnvelopeDraft(1, <StandaloneInstrument>, {anchor}, {tSrc}),
+        tags = projectTags(rule, draft)
+    in
+      tSrc in set tags and tInj in set tags
+  post RESULT;
+
+end envelope_mapping

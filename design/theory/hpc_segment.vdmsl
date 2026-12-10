@@ -1,0 +1,166 @@
+-- 只读列式段物理布局与环形窗口纯值代数；精度停在扁平定长列校验、字节与缓存行对齐、确定性布局指纹及单调段序号保留窗口。
+-- REQ-1
+-- REQ-3
+module hpc_segment
+exports
+  types
+    struct ColType;
+    struct StreamSchema;
+    struct GapPolicy;
+    struct PoolCheck;
+    struct ColSpec;
+    struct SegmentSpec
+  functions
+    isFlatCol : ColType -> bool;
+    colsAlignedDisjoint : seq1 of ColSpec * nat1 -> bool;
+    checkPoolSpec : SegmentSpec * StreamSchema -> PoolCheck;
+    deriveLayoutDigest : SegmentSpec -> nat1;
+    inRingWindow : nat * nat1 * nat -> bool;
+    law_nonFlatColAlwaysRejected : nat * bool +> bool;
+    law_misalignedBlockRejected : nat +> bool;
+    law_ringEvictionIrreversible : nat * nat1 * nat +> bool;
+    law_digestDistinguishesStride : nat * nat1 +> bool
+definitions
+values
+  SIMD_ALIGN : nat1 = 64;
+  WORD_BYTES : nat1 = 8;
+
+types
+  -- REQ-1
+  -- REQ-3
+  ColType = <F64> | <I64> | <TsNs> | <VarBytes> | <HeapRef>;
+
+  StreamSchema = map nat to ColType;
+
+  GapPolicy = <StrictHalt> | <CarryForward> | <ZeroFill> | <UnspecifiedGap>;
+
+  ColSpec ::
+    colId   : nat
+    colType : ColType
+    offset  : nat;
+
+  -- REQ-1
+  -- REQ-3
+  SegmentSpec ::
+    cols          : seq1 of ColSpec
+    rowStride     : nat1
+    rowsPerSeg    : nat1
+    ringSlots     : nat1
+    cadenceMs     : nat
+    gapPolicy     : GapPolicy
+    maxWindowRows : nat1;
+
+  PoolCheck =
+    <PoolEligible>
+    | <SchemaMismatch>
+    | <NonFlatColumn>
+    | <DuplicateColumn>
+    | <MisalignedLayout>
+    | <MissingCadenceOrGap>
+    | <InsufficientRingWindow>;
+
+functions
+  -- REQ-1
+  isFlatCol : ColType -> bool
+  isFlatCol(ct) ==
+    ct = <F64> or ct = <I64> or ct = <TsNs>;
+
+  -- REQ-1
+  colsAlignedDisjoint : seq1 of ColSpec * nat1 -> bool
+  colsAlignedDisjoint(cols, rowStride) ==
+    rowStride mod WORD_BYTES = 0 and
+    (forall i in set inds cols &
+      cols(i).offset mod WORD_BYTES = 0 and
+      (i < len cols => cols(i).offset + WORD_BYTES <= cols(i + 1).offset)) and
+    cols(len cols).offset + WORD_BYTES <= rowStride;
+
+  -- REQ-1
+  -- REQ-3
+  checkPoolSpec : SegmentSpec * StreamSchema -> PoolCheck
+  checkPoolSpec(spec, schema) ==
+    let colIds = { spec.cols(i).colId | i in set inds spec.cols } in
+      if card colIds <> len spec.cols
+      then <DuplicateColumn>
+      elseif colIds <> dom schema or
+             (exists i in set inds spec.cols & schema(spec.cols(i).colId) <> spec.cols(i).colType)
+      then <SchemaMismatch>
+      elseif exists i in set inds spec.cols & not isFlatCol(spec.cols(i).colType)
+      then <NonFlatColumn>
+      elseif not colsAlignedDisjoint(spec.cols, spec.rowStride) or
+             (spec.rowsPerSeg * spec.rowStride) mod SIMD_ALIGN <> 0
+      then <MisalignedLayout>
+      elseif spec.cadenceMs = 0 or spec.gapPolicy = <UnspecifiedGap>
+      then <MissingCadenceOrGap>
+      elseif spec.ringSlots < 2 or spec.ringSlots * spec.rowsPerSeg < spec.maxWindowRows
+      then <InsufficientRingWindow>
+      else <PoolEligible>;
+
+  colTypeCode : ColType -> nat1
+  colTypeCode(ct) ==
+    cases ct:
+      <F64>      -> 1,
+      <I64>      -> 2,
+      <TsNs>     -> 3,
+      <VarBytes> -> 4,
+      <HeapRef>  -> 5
+    end;
+
+  foldColsDigest : seq1 of ColSpec -> nat1
+  foldColsDigest(cols) ==
+    let c = hd cols,
+        headTerm = (c.colId + 1) * 257 + colTypeCode(c.colType) * 17 + (c.offset + 1)
+    in
+      if len cols = 1
+      then headTerm
+      else headTerm + 1009 * foldColsDigest(tl cols)
+  measure len cols;
+
+  -- REQ-1
+  -- REQ-3
+  deriveLayoutDigest : SegmentSpec -> nat1
+  deriveLayoutDigest(spec) ==
+    foldColsDigest(spec.cols) * 65537 + spec.rowsPerSeg * 257 + spec.rowStride;
+
+  -- REQ-3
+  inRingWindow : nat * nat1 * nat -> bool
+  inRingWindow(headSeq, ringSlots, segSeq) ==
+    segSeq <= headSeq and headSeq < segSeq + ringSlots;
+
+  -- REQ-1
+  law_nonFlatColAlwaysRejected : nat * bool +> bool
+  law_nonFlatColAlwaysRejected(colId, useHeap) ==
+    let badType : ColType = if useHeap then <HeapRef> else <VarBytes>,
+        schema : StreamSchema = {colId |-> badType},
+        spec : SegmentSpec = mk_SegmentSpec([mk_ColSpec(colId, badType, 0)], 8, 8, 2, 100, <StrictHalt>, 8)
+    in checkPoolSpec(spec, schema) = <NonFlatColumn>
+  post RESULT;
+
+  -- REQ-1
+  law_misalignedBlockRejected : nat +> bool
+  law_misalignedBlockRejected(colId) ==
+    let schema : StreamSchema = {colId |-> <F64>},
+        badBlock : SegmentSpec = mk_SegmentSpec([mk_ColSpec(colId, <F64>, 0)], 8, 7, 2, 100, <CarryForward>, 7),
+        badOffset : SegmentSpec = mk_SegmentSpec([mk_ColSpec(colId, <F64>, 4)], 16, 4, 2, 100, <CarryForward>, 4)
+    in checkPoolSpec(badBlock, schema) = <MisalignedLayout> and
+       checkPoolSpec(badOffset, schema) = <MisalignedLayout>
+  post RESULT;
+
+  -- REQ-3
+  law_ringEvictionIrreversible : nat * nat1 * nat +> bool
+  law_ringEvictionIrreversible(headSeq, ringSlots, segSeq) ==
+    ((segSeq <= headSeq and not inRingWindow(headSeq, ringSlots, segSeq)) =>
+      not inRingWindow(headSeq + 1, ringSlots, segSeq)) and
+    not inRingWindow(segSeq + ringSlots, ringSlots, segSeq) and
+    not inRingWindow(segSeq + ringSlots + 1, ringSlots, segSeq)
+  post RESULT;
+
+  -- REQ-1
+  law_digestDistinguishesStride : nat * nat1 +> bool
+  law_digestDistinguishesStride(colId, delta) ==
+    let cols : seq1 of ColSpec = [mk_ColSpec(colId, <F64>, 0)],
+        s1 : SegmentSpec = mk_SegmentSpec(cols, 8, 8, 2, 100, <StrictHalt>, 8),
+        s2 : SegmentSpec = mk_SegmentSpec(cols, 8 + delta, 8, 2, 100, <StrictHalt>, 8)
+    in deriveLayoutDigest(s1) <> deriveLayoutDigest(s2)
+  post RESULT;
+
+end hpc_segment
