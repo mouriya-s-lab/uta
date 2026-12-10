@@ -91,10 +91,14 @@
       "kind": "container",
       "parent": "uta",
       "children": [],
-      "tags": [],
+      "tags": [
+        "contract"
+      ],
       "group": "核心中枢",
       "business": false,
-      "contract": null
+      "contract": {
+        "module": "uta_hpcEngine"
+      }
     },
     {
       "fqn": "uta.hub",

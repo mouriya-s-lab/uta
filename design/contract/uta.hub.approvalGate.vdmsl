@@ -1,3 +1,4 @@
+-- 审批与放行门契约盒子：绑定单据版本、观察依据与信封草稿，锁死放行给写边界的信封草稿与获批版本严格一致；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-2
 module uta_hub_approvalGate
@@ -5,16 +6,18 @@ imports
   from uta_observationStore
     types PosId,
   from uta_hub_writeBoundary
-    types AttemptId
+    types AttemptId,
+  from envelope_mapping
+    types EnvelopeDraft renamed EnvelopeDraft
 exports
   types
     TicketId; struct Ruling; struct CloseReason; struct DecideVerdict
   operations
-    draftTicket : TicketId * (set of uta_observationStore`PosId) ==> ();
-    reviseTicket : TicketId * (set of uta_observationStore`PosId) ==> ();
+    draftTicket : TicketId * (set of uta_observationStore`PosId) * EnvelopeDraft ==> ();
+    reviseTicket : TicketId * (set of uta_observationStore`PosId) * EnvelopeDraft ==> ();
     submitTicket : TicketId ==> ();
     decideTicket : TicketId * nat1 * Ruling ==> DecideVerdict;
-    recordRelease : TicketId * uta_hub_writeBoundary`AttemptId ==> ();
+    recordRelease : TicketId * uta_hub_writeBoundary`AttemptId * EnvelopeDraft ==> ();
     closeTicket : TicketId * CloseReason ==> ()
 definitions
 types
@@ -26,12 +29,14 @@ types
 state Tickets of
   latestVer       : map TicketId to nat1
   basisOf         : map TicketId to (set of uta_observationStore`PosId)
+  envelopeOf      : map TicketId to EnvelopeDraft
   submittedVer    : map TicketId to nat1
   approvedVer     : map TicketId to nat1
   releasedAttempt : map TicketId to uta_hub_writeBoundary`AttemptId
   closedReason    : map TicketId to CloseReason
-inv mk_Tickets(lv, bo, sv, av, ra, cr) ==
+inv mk_Tickets(lv, bo, env, sv, av, ra, cr) ==
   dom lv = dom bo and
+  dom env = dom lv and
   dom sv subset dom lv and
   (forall t in set dom sv & sv(t) = lv(t)) and
   dom av subset dom lv and
@@ -39,26 +44,30 @@ inv mk_Tickets(lv, bo, sv, av, ra, cr) ==
   dom ra subset dom av and
   dom cr subset dom lv and
   (forall t in set dom ra & t in set dom cr and cr(t) = <Released>)
-init s == s = mk_Tickets({|->}, {|->}, {|->}, {|->}, {|->}, {|->})
+init s == s = mk_Tickets({|->}, {|->}, {|->}, {|->}, {|->}, {|->}, {|->})
 end
 
 operations
   -- REQ-1
-  draftTicket(t : TicketId, basis : set of uta_observationStore`PosId)
-  ext wr latestVer, basisOf
+  -- REQ-2
+  draftTicket(t : TicketId, basis : set of uta_observationStore`PosId, draft : EnvelopeDraft)
+  ext wr latestVer, basisOf, envelopeOf
   pre t not in set dom latestVer
   post latestVer = latestVer~ munion {t |-> 1} and
-       basisOf = basisOf~ munion {t |-> basis};
+       basisOf = basisOf~ munion {t |-> basis} and
+       envelopeOf = envelopeOf~ munion {t |-> draft};
 
   -- REQ-1
-  reviseTicket(t : TicketId, newBasis : set of uta_observationStore`PosId)
+  -- REQ-2
+  reviseTicket(t : TicketId, newBasis : set of uta_observationStore`PosId, newDraft : EnvelopeDraft)
   ext rd approvedVer, closedReason
-      wr latestVer, basisOf, submittedVer
+      wr latestVer, basisOf, envelopeOf, submittedVer
   pre t in set dom latestVer and
       t not in set dom closedReason and
       t not in set dom approvedVer
   post latestVer = latestVer~ ++ {t |-> latestVer~(t) + 1} and
        basisOf = basisOf~ ++ {t |-> newBasis} and
+       envelopeOf = envelopeOf~ ++ {t |-> newDraft} and
        submittedVer = {t} <-: submittedVer~;
 
   -- REQ-1
@@ -102,12 +111,14 @@ operations
 
   -- REQ-1
   -- REQ-2
-  recordRelease(t : TicketId, att : uta_hub_writeBoundary`AttemptId)
-  ext rd approvedVer
+  recordRelease(t : TicketId, att : uta_hub_writeBoundary`AttemptId, draft : EnvelopeDraft)
+  ext rd approvedVer, envelopeOf
       wr releasedAttempt, closedReason
   pre t in set dom approvedVer and
       t not in set dom closedReason and
-      t not in set dom releasedAttempt
+      t not in set dom releasedAttempt and
+      t in set dom envelopeOf and
+      draft = envelopeOf(t)
   post releasedAttempt = releasedAttempt~ munion {t |-> att} and
        closedReason = closedReason~ munion {t |-> <Released>};
 

@@ -1,42 +1,82 @@
+-- 盯盘程序协调契约盒子：以组合子五折静态校验装载程序规格并派生流绑定与效应集，门禁流订阅、效应发出、检查点推进与停机；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-3
 -- REQ-5
 module uta_hub_programRuntime
 imports
-  from uta_hub_effectGateway
-    types EffectKind
+  from uta_hub_integrationRegistry
+    types
+      StreamKey,
+  from combinator_algebra
+    types
+      EffectTag renamed EffectTag;
+      CombExpr renamed CombExpr;
+      ValidCombDag renamed ValidCombDag;
+      CompileEnv renamed CompileEnv;
+      FoldVerdict renamed FoldVerdict
+    functions
+      runFiveFolds : CombExpr * nat * CompileEnv -> FoldVerdict renamed runFiveFolds;
+      foldDeclaredEffects : ValidCombDag * nat -> set of EffectTag renamed foldDeclaredEffects;
+      foldRequiredSlots : ValidCombDag * nat -> set of nat renamed foldRequiredSlots
 exports
   types
-    ProgramId; Checkpoint; struct LoadVerdict
+    ProgramId; Checkpoint; struct ProgramSpec
   operations
-    loadProgram : ProgramId * (set of uta_hub_effectGateway`EffectKind) * bool ==> LoadVerdict;
+    loadProgram : ProgramId * ProgramSpec ==> FoldVerdict;
+    authorizeSubscription : ProgramId * uta_hub_integrationRegistry`StreamKey ==> ();
     advanceCheckpoint : ProgramId * Checkpoint ==> ();
-    emitEffect : ProgramId * uta_hub_effectGateway`EffectKind ==> ();
+    emitEffect : ProgramId * EffectTag ==> ();
     haltProgram : ProgramId ==> ()
 definitions
 types
   ProgramId = token;
   Checkpoint = token;
-  LoadVerdict = <Loaded> | <RejectedStatic>;
+  -- REQ-1
+  -- REQ-3
+  -- REQ-5
+  ProgramSpec ::
+    bindings : map nat to uta_hub_integrationRegistry`StreamKey
+    expr     : CombExpr
+    root     : nat
+    env      : CompileEnv;
 
 state Programs of
-  effectsOf    : map ProgramId to (set of uta_hub_effectGateway`EffectKind)
+  streamsOf    : map ProgramId to (set of uta_hub_integrationRegistry`StreamKey)
+  effectsOf    : map ProgramId to (set of EffectTag)
   checkpointOf : map ProgramId to Checkpoint
   halted       : set of ProgramId
-inv mk_Programs(effs, cps, hlt) ==
+inv mk_Programs(sts, effs, cps, hlt) ==
+  dom sts = dom effs and
   dom cps subset dom effs and
   hlt subset dom effs
-init s == s = mk_Programs({|->}, {|->}, {})
+init s == s = mk_Programs({|->}, {|->}, {|->}, {})
 end
 
 operations
   -- REQ-1
   -- REQ-3
-  loadProgram(p : ProgramId, effs : set of uta_hub_effectGateway`EffectKind, staticOk : bool) r : LoadVerdict
-  ext wr effectsOf
-  pre p not in set dom effectsOf
-  post (staticOk and r = <Loaded> and effectsOf = effectsOf~ munion {p |-> effs}) or
-       (not staticOk and r = <RejectedStatic> and effectsOf = effectsOf~);
+  -- REQ-5
+  loadProgram(p : ProgramId, spec : ProgramSpec) r : FoldVerdict
+  ext wr streamsOf, effectsOf
+  pre p not in set dom effectsOf and
+      dom spec.env.slotSchemas subset dom spec.bindings
+  post let v = runFiveFolds(spec.expr, spec.root, spec.env) in
+         if v = <FoldPassed>
+         then r = <FoldPassed> and
+              streamsOf = streamsOf~ munion {p |-> rng (foldRequiredSlots(spec.expr, spec.root) <: spec.bindings)} and
+              effectsOf = effectsOf~ munion {p |-> foldDeclaredEffects(spec.expr, spec.root)}
+         else r = v and
+              streamsOf = streamsOf~ and
+              effectsOf = effectsOf~;
+
+  -- REQ-1
+  -- REQ-3
+  authorizeSubscription(p : ProgramId, sk : uta_hub_integrationRegistry`StreamKey)
+  ext rd streamsOf, halted
+  pre p in set dom streamsOf and
+      p not in set halted and
+      sk in set streamsOf(p)
+  post true;
 
   -- REQ-1
   -- REQ-5
@@ -48,9 +88,11 @@ operations
 
   -- REQ-1
   -- REQ-5
-  emitEffect(p : ProgramId, ek : uta_hub_effectGateway`EffectKind)
+  emitEffect(p : ProgramId, ek : EffectTag)
   ext rd effectsOf, halted
-  pre p in set dom effectsOf and p not in set halted and ek in set effectsOf(p)
+  pre p in set dom effectsOf and
+      p not in set halted and
+      ek in set effectsOf(p)
   post true;
 
   -- REQ-1
