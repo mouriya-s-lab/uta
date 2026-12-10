@@ -1,0 +1,60 @@
+-- REQ-3
+-- REQ-4
+module uta_hub_subscriptionDispatcher
+imports
+  from uta_hub_integrationRegistry
+    types StreamKey,
+  from uta_observationStore
+    types PosId
+exports
+  types
+    SubId; struct GapSignal
+  operations
+    subscribe : SubId * uta_hub_integrationRegistry`StreamKey ==> ();
+    deliverOrGap : SubId * uta_observationStore`PosId * bool ==> GapSignal;
+    ackGap : SubId * uta_observationStore`PosId ==> ()
+definitions
+types
+  SubId = token;
+  GapSignal = <Delivered> | <DeliveryGap>;
+
+state Dispatch of
+  subStream    : map SubId to uta_hub_integrationRegistry`StreamKey
+  cursor       : map SubId to uta_observationStore`PosId
+  blockedByGap : set of SubId
+inv mk_Dispatch(ss, cur, blk) ==
+  dom cur subset dom ss and blk subset dom ss
+init s == s = mk_Dispatch({|->}, {|->}, {})
+end
+
+operations
+  -- REQ-4
+  subscribe(sub : SubId, sk : uta_hub_integrationRegistry`StreamKey)
+  ext wr subStream
+  pre sub not in set dom subStream
+  post subStream = subStream~ munion {sub |-> sk};
+
+  -- REQ-3
+  -- REQ-4
+  deliverOrGap(sub : SubId, pos : uta_observationStore`PosId, behindRetention : bool) r : GapSignal
+  ext rd subStream
+      wr cursor, blockedByGap
+  pre sub in set dom subStream and sub not in set blockedByGap
+  post (behindRetention =>
+          r = <DeliveryGap> and
+          blockedByGap = blockedByGap~ union {sub} and
+          cursor = cursor~) and
+       (not behindRetention =>
+          r = <Delivered> and
+          blockedByGap = blockedByGap~ and
+          cursor = cursor~ ++ {sub |-> pos});
+
+  -- REQ-3
+  ackGap(sub : SubId, resumePos : uta_observationStore`PosId)
+  ext rd subStream
+      wr cursor, blockedByGap
+  pre sub in set blockedByGap
+  post blockedByGap = blockedByGap~ \ {sub} and
+       cursor = cursor~ ++ {sub |-> resumePos};
+
+end uta_hub_subscriptionDispatcher

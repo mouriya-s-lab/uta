@@ -1,0 +1,81 @@
+-- REQ-1
+-- REQ-3
+module uta_observationStore
+imports
+  from uta_hub_integrationRegistry
+    types StreamKey
+exports
+  types
+    PosId; PinId
+  operations
+    openEpoch : uta_hub_integrationRegistry`StreamKey * PosId ==> ();
+    appendObs : uta_hub_integrationRegistry`StreamKey * PosId ==> ();
+    retractObs : PosId * PosId ==> ();
+    pinBasis : PinId * (set of PosId) ==> ();
+    unpinBasis : PinId ==> ();
+    compactObs : set of PosId ==> ()
+definitions
+types
+  PosId = token;
+  PinId = token;
+
+state Journal of
+  streamOf  : map PosId to uta_hub_integrationRegistry`StreamKey
+  activePos : set of PosId
+  retracted : set of PosId
+  compacted : set of PosId
+  pins      : map PinId to (set of PosId)
+inv mk_Journal(so, act, ret, cmp, ps) ==
+  act subset dom so and
+  ret subset dom so and
+  cmp subset dom so and
+  act inter ret = {} and
+  act inter cmp = {} and
+  (forall pid in set dom ps & ps(pid) subset dom so and ps(pid) inter cmp = {})
+init s == s = mk_Journal({|->}, {}, {}, {}, {|->})
+end
+
+operations
+  -- REQ-3
+  openEpoch(sk : uta_hub_integrationRegistry`StreamKey, gapPos : PosId)
+  ext wr streamOf, activePos
+  pre gapPos not in set dom streamOf
+  post streamOf = streamOf~ munion {gapPos |-> sk} and
+       activePos = {p | p in set activePos~ & streamOf~(p) <> sk};
+
+  -- REQ-3
+  appendObs(sk : uta_hub_integrationRegistry`StreamKey, pos : PosId)
+  ext wr streamOf, activePos
+  pre pos not in set dom streamOf and sk in set rng streamOf
+  post streamOf = streamOf~ munion {pos |-> sk} and
+       activePos = activePos~ union {pos};
+
+  -- REQ-1
+  retractObs(oldPos : PosId, newPos : PosId)
+  ext wr streamOf, activePos, retracted
+  pre oldPos in set activePos and newPos not in set dom streamOf
+  post streamOf = streamOf~ munion {newPos |-> streamOf~(oldPos)} and
+       activePos = activePos~ \ {oldPos} and
+       retracted = retracted~ union {oldPos};
+
+  -- REQ-1
+  pinBasis(pid : PinId, basis : set of PosId)
+  ext rd activePos
+      wr pins
+  pre pid not in set dom pins and basis subset activePos
+  post pins = pins~ munion {pid |-> basis};
+
+  unpinBasis(pid : PinId)
+  ext wr pins
+  post pins = {pid} <-: pins~;
+
+  -- REQ-1
+  compactObs(targets : set of PosId)
+  ext rd streamOf, pins
+      wr activePos, compacted
+  pre targets subset dom streamOf and
+      (forall pid in set dom pins & pins(pid) inter targets = {})
+  post compacted = compacted~ union targets and
+       activePos = activePos~ \ targets;
+
+end uta_observationStore

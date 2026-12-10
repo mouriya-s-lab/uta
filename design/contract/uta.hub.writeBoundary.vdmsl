@@ -1,0 +1,132 @@
+-- REQ-1
+-- REQ-2
+module uta_hub_writeBoundary
+exports
+  types
+    AttemptId; LaneKey; struct AdmitRole; struct WriteOutcome; struct AdmitVerdict
+  operations
+    admitNormal : AttemptId * LaneKey ==> AdmitVerdict;
+    admitCancelHead : AttemptId * AttemptId ==> AdmitVerdict;
+    recordBarrier : AttemptId ==> ();
+    expireUnbarriered : AttemptId ==> ();
+    settleOutcome : AttemptId * WriteOutcome ==> ();
+    abandonWaiting : AttemptId ==> ()
+definitions
+types
+  AttemptId = token;
+  LaneKey = token;
+  AdmitRole = <Normal> | <CancelHead>;
+  WriteOutcome = <Accepted> | <Rejected> | <NotSent> | <Found> | <Absent>;
+  AdmitVerdict = <Admitted> | <LaneBlocked>;
+
+state Boundary of
+  laneOf       : map AttemptId to LaneKey
+  roleOf       : map AttemptId to AdmitRole
+  cancelTarget : map AttemptId to AttemptId
+  barriers     : set of AttemptId
+  outcomes     : map AttemptId to WriteOutcome
+  abandoned    : set of AttemptId
+inv mk_Boundary(lo, ro, ct, bar, outs, abd) ==
+  dom lo = dom ro and
+  dom ct subset dom lo and
+  (forall a in set dom ct &
+     ro(a) = <CancelHead> and
+     ct(a) in set dom lo and
+     lo(ct(a)) = lo(a)) and
+  bar subset dom lo and
+  dom outs subset dom lo and
+  abd subset bar and
+  (forall a in set dom outs & a not in set bar => outs(a) = <NotSent>) and
+  (forall l in set rng lo &
+     card {a | a in set dom lo &
+             lo(a) = l and ro(a) = <Normal> and
+             a not in set dom outs and a not in set abd} <= 1) and
+  (forall l in set rng lo &
+     card {a | a in set dom lo &
+             lo(a) = l and ro(a) = <CancelHead> and
+             a not in set dom outs and a not in set abd} <= 1)
+init s == s = mk_Boundary({|->}, {|->}, {|->}, {}, {|->}, {})
+end
+
+operations
+  -- REQ-1
+  admitNormal(a : AttemptId, ln : LaneKey) r : AdmitVerdict
+  ext rd outcomes, abandoned
+      wr laneOf, roleOf
+  pre a not in set dom laneOf
+  post let clear = forall x in set dom laneOf~ &
+                     laneOf~(x) = ln =>
+                       (x in set dom outcomes or x in set abandoned) in
+         (clear =>
+            r = <Admitted> and
+            laneOf = laneOf~ munion {a |-> ln} and
+            roleOf = roleOf~ munion {a |-> <Normal>}) and
+         (not clear =>
+            r = <LaneBlocked> and
+            laneOf = laneOf~ and
+            roleOf = roleOf~);
+
+  -- REQ-1
+  admitCancelHead(a : AttemptId, target : AttemptId) r : AdmitVerdict
+  ext rd barriers, outcomes, abandoned
+      wr laneOf, roleOf, cancelTarget
+  pre a not in set dom laneOf and target in set dom laneOf
+  post let ln = laneOf~(target),
+           canCancel = target in set barriers and
+                       target not in set dom outcomes and
+                       target not in set abandoned and
+                       not (exists x in set dom laneOf~ &
+                              laneOf~(x) = ln and
+                              roleOf~(x) = <CancelHead> and
+                              x not in set dom outcomes and
+                              x not in set abandoned) in
+         (canCancel =>
+            r = <Admitted> and
+            laneOf = laneOf~ munion {a |-> ln} and
+            roleOf = roleOf~ munion {a |-> <CancelHead>} and
+            cancelTarget = cancelTarget~ munion {a |-> target}) and
+         (not canCancel =>
+            r = <LaneBlocked> and
+            laneOf = laneOf~ and
+            roleOf = roleOf~ and
+            cancelTarget = cancelTarget~);
+
+  -- REQ-1
+  -- REQ-2
+  recordBarrier(a : AttemptId)
+  ext rd laneOf, outcomes
+      wr barriers
+  pre a in set dom laneOf and
+      a not in set barriers and
+      a not in set dom outcomes
+  post barriers = barriers~ union {a};
+
+  -- REQ-1
+  expireUnbarriered(a : AttemptId)
+  ext rd laneOf, barriers
+      wr outcomes
+  pre a in set dom laneOf and
+      a not in set barriers and
+      a not in set dom outcomes
+  post outcomes = outcomes~ munion {a |-> <NotSent>};
+
+  -- REQ-1
+  -- REQ-2
+  settleOutcome(a : AttemptId, out : WriteOutcome)
+  ext rd barriers
+      wr outcomes
+  pre a in set barriers and
+      a not in set dom outcomes and
+      out <> <NotSent>
+  post outcomes = outcomes~ munion {a |-> out};
+
+  -- REQ-1
+  abandonWaiting(a : AttemptId)
+  ext rd barriers, outcomes
+      wr abandoned
+  pre a in set barriers and
+      a not in set dom outcomes and
+      a not in set abandoned
+  post abandoned = abandoned~ union {a};
+
+end uta_hub_writeBoundary

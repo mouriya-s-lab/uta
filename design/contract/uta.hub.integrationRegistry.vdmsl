@@ -1,0 +1,54 @@
+-- REQ-2
+module uta_hub_integrationRegistry
+exports
+  types
+    SourceId; CapKey; StreamKey; MappingId; struct CapVerdict
+  operations
+    openSession : SourceId * (map CapKey to CapVerdict) ==> ();
+    closeSession : SourceId ==> ();
+    installMapping : SourceId * MappingId ==> ();
+    queryCapability : SourceId * CapKey ==> CapVerdict
+definitions
+types
+  SourceId = token;
+  CapKey = token;
+  StreamKey = token;
+  MappingId = token;
+  CapVerdict = <Available> | <Unavailable> | <Unsupported> | <Unknown>;
+
+state Registry of
+  live     : map SourceId to (map CapKey to CapVerdict)
+  latest   : map SourceId to (map CapKey to CapVerdict)
+  mappings : map SourceId to MappingId
+inv mk_Registry(lv, lt, -) ==
+  dom lv subset dom lt and
+  (forall s in set dom lv & lv(s) = lt(s)) and
+  (forall s in set dom lt & <Unavailable> not in set rng lt(s))
+init s == s = mk_Registry({|->}, {|->}, {|->})
+end
+
+operations
+  -- REQ-2
+  openSession(src : SourceId, caps : map CapKey to CapVerdict)
+  ext wr live, latest
+  pre <Unavailable> not in set rng caps
+  post live = live~ ++ {src |-> caps} and
+       latest = latest~ ++ {src |-> caps};
+
+  closeSession(src : SourceId)
+  ext wr live
+  post live = {src} <-: live~;
+
+  -- REQ-2
+  installMapping(src : SourceId, mid : MappingId)
+  ext wr mappings
+  post mappings = mappings~ ++ {src |-> mid};
+
+  -- REQ-2
+  queryCapability(src : SourceId, cap : CapKey) r : CapVerdict
+  ext rd live
+  post (src not in set dom live => r = <Unavailable>) and
+       ((src in set dom live and cap in set dom live(src)) => r = live(src)(cap)) and
+       ((src in set dom live and cap not in set dom live(src)) => r = <Unknown>);
+
+end uta_hub_integrationRegistry
