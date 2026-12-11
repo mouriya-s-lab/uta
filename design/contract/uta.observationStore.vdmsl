@@ -1,4 +1,4 @@
--- 观察日志存储契约盒子：按可撤回增量纯值代数维护只读观察流的纪元锚点、正负差分血缘与双向闭合裁剪；端口间先后由 design/behavior 持有。
+-- 观察日志存储契约盒子：按可撤回增量纯值代数维护只读观察流的纪元锚点、正负差分血缘、依据钉住与双向闭合裁剪；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-3
 module uta_observationStore
@@ -11,18 +11,22 @@ imports
     functions
       validLineage[@P, @S] : (map @P to @S) * (map @P to nat) * (map @P to DeltaSign) * (map @P to @P) +> bool renamed validLineage;
       netActive[@P] : (set of @P) * (map @P to DeltaSign) * (map @P to @P) +> set of @P renamed netActive;
-      compactionClosed[@P] : (set of @P) * (set of @P) * (map @P to @P) +> bool renamed compactionClosed
+      compactionClosed[@P] : (set of @P) * (set of @P) * (map @P to @P) * (set of @P) +> bool renamed compactionClosed;
+      basisSound[@P] : (set of @P) * (set of @P) * (set of @P) * (map @P to DeltaSign) * (map @P to @P) +> bool renamed basisSound
 exports
   types
-    PosId
+    PosId; PinId
   operations
     openEpoch : uta_hub_integrationRegistry`StreamKey * nat * PosId ==> ();
     appendPlus : uta_hub_integrationRegistry`StreamKey * nat * PosId ==> ();
     appendMinus : PosId * PosId ==> ();
+    pinBasis : PinId * (set of PosId) ==> ();
+    unpinBasis : PinId ==> ();
     compactObs : set of PosId ==> ()
 definitions
 types
   PosId = token;
+  PinId = token;
 
 state Journal of
   streamOf     : map PosId to uta_hub_integrationRegistry`StreamKey
@@ -31,12 +35,14 @@ state Journal of
   supersedes   : map PosId to PosId
   liveEpochPos : set of PosId
   compacted    : set of PosId
-inv mk_Journal(so, eo, sg, sup, live, cmp) ==
+  pins         : map PinId to (set of PosId)
+inv mk_Journal(so, eo, sg, sup, live, cmp, ps) ==
   validLineage[PosId, uta_hub_integrationRegistry`StreamKey](so, eo, sg, sup) and
   live subset dom so and
   cmp subset dom so and
-  compactionClosed[PosId](cmp, {}, sup)
-init s == s = mk_Journal({|->}, {|->}, {|->}, {|->}, {}, {})
+  compactionClosed[PosId](cmp, {}, sup, dunion rng ps) and
+  (forall pid in set dom ps & ps(pid) <> {} and ps(pid) subset dom so and ps(pid) inter cmp = {})
+init s == s = mk_Journal({|->}, {|->}, {|->}, {|->}, {}, {}, {|->})
 end
 
 operations
@@ -74,11 +80,23 @@ operations
        liveEpochPos = liveEpochPos~ union {minusPos};
 
   -- REQ-1
+  pinBasis(pid : PinId, basis : set of PosId)
+  ext rd liveEpochPos, compacted, signOf, supersedes
+      wr pins
+  pre pid not in set dom pins and
+      basisSound[PosId](basis, liveEpochPos, compacted, signOf, supersedes)
+  post pins = pins~ munion {pid |-> basis};
+
+  unpinBasis(pid : PinId)
+  ext wr pins
+  post pins = {pid} <-: pins~;
+
+  -- REQ-1
   compactObs(targets : set of PosId)
-  ext rd streamOf, supersedes
+  ext rd streamOf, supersedes, pins
       wr liveEpochPos, compacted
   pre targets subset dom streamOf and
-      compactionClosed[PosId](targets, compacted, supersedes)
+      compactionClosed[PosId](targets, compacted, supersedes, dunion rng pins)
   post compacted = compacted~ union targets and
        liveEpochPos = liveEpochPos~ \ targets;
 
