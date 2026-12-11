@@ -4,9 +4,9 @@
 // （2）未安装有效信封映射规则、或嵌入式衍生品缺少特殊字段仍越过写屏障发往外部场所（REQ-2）；
 // （3）在同通道未决写尚未收敛或放弃时穿插第二笔普通写（REQ-1）；
 // （4）CancelHead 撤单获场所受理后误将原未决单判为未成交（REQ-1）；
-// （5）人工 Abandon 解除通道阻塞后伪造未执行终态，导致迟到的上游成交回报无法归因（REQ-1）。
+// （5）Abandon 解除通道阻塞后伪造未执行终态，导致迟到的上游成交回报无法归因（REQ-1）。
 // 盒子：中枢写边界 participant_hub（可崩溃重启）、外部交易场所与上游接入 participant_venue、
-// 操作员 participant_operator、崩溃环境 participant_crashEnv，以及契约盒子
+// 崩溃环境 participant_crashEnv，以及契约盒子
 // uta_hub_integrationRegistry、uta_observationStore、uta_hub_writeBoundary；
 // 正常写与撤单均沿“准入绑定信封草稿 → 在线能力与信封门禁核查 → 落持久屏障 → 发出在途信封 → 场所执行 → 回执或观察回报/取证收敛”顺接，
 // 先后仅来自延迟线上的值，不为实体记录阶段或进度。
@@ -548,9 +548,9 @@ module write_barrier_and_resolution {
     }
   }
 
-  // ---------- 操作员治理与人工干预 ----------
-  // 安装信封映射规则：REQ-2：操作员为上游写能力安装含锚点字段与嵌入式衍生品特殊字段的信封映射规则。
-  action opInstallEnvelopeRule: bool = all {
+  // ---------- 映射规则安装与队头控制 ----------
+  // 安装信封映射规则：REQ-2：为上游写能力安装含锚点字段与嵌入式衍生品特殊字段的信封映射规则。
+  action hubInstallEnvelopeRule: bool = all {
     not(SRC.in(reg.envelopeRules.keys()) and CAP_WRITE.in(reg.envelopeRules.get(SRC).keys())),
     hubEpoch' = hubEpoch,
     hubWiresUnchanged,
@@ -561,7 +561,7 @@ module write_barrier_and_resolution {
   }
 
   // 发起队头撤单：REQ-1：对已过屏障且未决的队头发起 CancelHead 撤单尝试，仅准入撤单本身而不改写原单终态。
-  action opAdmitCancelHead(a: WB::AttemptId, target: WB::AttemptId): bool = all {
+  action hubAdmitCancelHead(a: WB::AttemptId, target: WB::AttemptId): bool = all {
     not(a.in(wb.laneOf.keys())),
     target.in(wb.laneOf.keys()),
     val ln = wb.laneOf.get(target)
@@ -591,7 +591,7 @@ module write_barrier_and_resolution {
   }
 
   // 放弃等待释放通道：REQ-1：仅对已发出或崩溃离队的已落屏障未决尝试解除通道阻塞，不伪造写终态以保留后续迟到回报归因。
-  action opAbandonWaiting(a: WB::AttemptId): bool = all {
+  action hubAbandonWaiting(a: WB::AttemptId): bool = all {
     a.in(wb.barriers),
     not(a.in(toDispatch)),
     not(a.in(wb.outcomes.keys())),
@@ -623,7 +623,8 @@ module write_barrier_and_resolution {
   // ---------- 参与者：每一步由谁执行；中枢写边界可崩溃重启 ----------
   // 中枢写边界
   pure val participant_hub = Set(
-    "hubAdmitNormal", "hubCheckWriteGate", "hubRecordBarrier", "hubSendToVenue",
+    "hubInstallEnvelopeRule", "hubAdmitNormal", "hubAdmitCancelHead", "hubAbandonWaiting",
+    "hubCheckWriteGate", "hubRecordBarrier", "hubSendToVenue",
     "hubExpireUnbarriered", "hubReceiveReceipt", "hubReconcileFromObs",
     "hubProbeVenue", "hubSettleFromProbe"
   )
@@ -633,8 +634,6 @@ module write_barrier_and_resolution {
     "venueOpenSession", "venueCloseSession", "venueOpenObsStream",
     "venueProcessWrite", "venueEmitReport", "venueAnswerProbe"
   )
-  // 操作员
-  pure val participant_operator = Set("opInstallEnvelopeRule", "opAdmitCancelHead", "opAbandonWaiting")
   // 崩溃环境
   pure val participant_crashEnv = Set("crash")
 
@@ -655,7 +654,7 @@ module write_barrier_and_resolution {
       all { roll == 1, venueOpenSession(Map(CAP_WRITE -> Reg::CapVerdict_Unsupported)) },
       all { roll == 2, venueOpenSession(Map()) },
       all { roll == 3, venueCloseSession },
-      opInstallEnvelopeRule,
+      hubInstallEnvelopeRule,
       venueOpenObsStream,
       hubAdmitNormal(a, ln, draft),
       hubCheckWriteGate(a),
@@ -669,8 +668,8 @@ module write_barrier_and_resolution {
       all { roll == 4, hubProbeVenue(a) },
       venueAnswerProbe(a),
       hubSettleFromProbe(pr._1, pr._2),
-      opAdmitCancelHead(a, target),
-      all { roll == 5, opAbandonWaiting(a) },
+      hubAdmitCancelHead(a, target),
+      all { roll == 5, hubAbandonWaiting(a) },
       all { roll == 6 or roll == 7, hubEpoch < 2, crash },
     }
   }
