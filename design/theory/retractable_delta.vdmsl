@@ -10,9 +10,11 @@ exports
   functions
     validLineage[@P, @S] : (map @P to @S) * (map @P to nat) * (map @P to DeltaSign) * (map @P to @P) +> bool;
     netActive[@P] : (set of @P) * (map @P to DeltaSign) * (map @P to @P) +> set of @P;
-    compactionClosed[@P] : (set of @P) * (set of @P) * (map @P to @P) +> bool;
+    compactionClosed[@P] : (set of @P) * (set of @P) * (map @P to @P) * (set of @P) +> bool;
+    basisSound[@P] : (set of @P) * (set of @P) * (set of @P) * (map @P to DeltaSign) * (map @P to @P) +> bool;
     law_minusCancelsTargetOnly : nat * nat * nat +> bool;
-    law_danglingPlusCompactionRejected : nat * nat +> bool
+    law_danglingPlusCompactionRejected : nat * nat +> bool;
+    law_retractedBasisNeverSound : nat * nat +> bool
 
 definitions
 
@@ -55,13 +57,22 @@ functions
         signOf(p) = <Plus> and
         p not in set rng supersedes };
 
-  -- 裁剪闭合性：撤回对在裁剪集合中双向同进同出（既不单裁 <Plus> 留悬空 <Minus>，也不单裁 <Minus> 复活已撤回 <Plus>）。
+  -- 裁剪闭合性：不裁剪被钉住位点，且撤回对在裁剪集合中双向同进同出（既不单裁 <Plus> 留悬空 <Minus>，也不单裁 <Minus> 复活已撤回 <Plus>）。
   -- REQ-1
-  compactionClosed[@P] : (set of @P) * (set of @P) * (map @P to @P) +> bool
-  compactionClosed(targets, compacted, supersedes) ==
+  compactionClosed[@P] : (set of @P) * (set of @P) * (map @P to @P) * (set of @P) +> bool
+  compactionClosed(targets, compacted, supersedes, pinned) ==
+    targets inter pinned = {} and
     let afterCmp = compacted union targets in
       forall m in set dom supersedes &
         (m in set afterCmp <=> supersedes(m) in set afterCmp);
+
+  -- 依据健全性：依赖基非空，且全部落于当前净有效且未被裁剪的观测集合之内。
+  -- REQ-1
+  -- REQ-3
+  basisSound[@P] : (set of @P) * (set of @P) * (set of @P) * (map @P to DeltaSign) * (map @P to @P) +> bool
+  basisSound(basis, liveEpochPos, compacted, signOf, supersedes) ==
+    basis <> {} and
+    basis subset (netActive[@P](liveEpochPos, signOf, supersedes) \ compacted);
 
   -- 定律：追加指向 p1 的 <Minus> 仅精确抵消 p1，保留同代另一正向位点 p2。
   -- REQ-1
@@ -77,14 +88,27 @@ functions
   pre p1 <> p2 and p1 <> m and p2 <> m
   post RESULT;
 
-  -- 定律：单裁被撤回的 <Plus> 或单裁 <Minus> 均破坏裁剪闭合性而被拒，成对裁剪撤回对时闭合通过。
+  -- 定律：单裁被撤回的 <Plus> 或单裁 <Minus> 均破坏裁剪闭合性而被拒，成对裁剪撤回对且无钉住时闭合通过。
   -- REQ-1
   law_danglingPlusCompactionRejected : nat * nat +> bool
   law_danglingPlusCompactionRejected(p, m) ==
     let sup = {m |-> p} in
-      not compactionClosed[nat]({p}, {}, sup) and
-      not compactionClosed[nat]({m}, {}, sup) and
-      compactionClosed[nat]({p, m}, {}, sup)
+      not compactionClosed[nat]({p}, {}, sup, {}) and
+      not compactionClosed[nat]({m}, {}, sup, {}) and
+      compactionClosed[nat]({p, m}, {}, sup, {})
+  pre p <> m
+  post RESULT;
+
+  -- 定律：被 <Minus> 撤回的位点纳入依据基后，其健全性判定恒为假。
+  -- REQ-1
+  -- REQ-3
+  law_retractedBasisNeverSound : nat * nat +> bool
+  law_retractedBasisNeverSound(p, m) ==
+    let q      = p + m + 1,
+        signOf = {p |-> <Plus>, q |-> <Plus>, m |-> <Minus>},
+        sup    = {m |-> p} in
+      not basisSound[nat]({p}, {p, q, m}, {}, signOf, sup) and
+      not basisSound[nat]({p, q}, {p, q, m}, {}, signOf, sup)
   pre p <> m
   post RESULT;
 

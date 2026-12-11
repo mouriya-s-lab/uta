@@ -95,6 +95,7 @@
       "kind": "container",
       "parent": "uta",
       "children": [
+        "uta.hub.approvalGate",
         "uta.hub.effectGateway",
         "uta.hub.integrationRegistry",
         "uta.hub.observationIngress",
@@ -107,6 +108,20 @@
       "group": "核心中枢",
       "business": false,
       "contract": null
+    },
+    {
+      "fqn": "uta.hub.approvalGate",
+      "kind": "component",
+      "parent": "uta.hub",
+      "children": [],
+      "tags": [
+        "contract"
+      ],
+      "group": "效应宇宙",
+      "business": false,
+      "contract": {
+        "module": "uta_hub_approvalGate"
+      }
     },
     {
       "fqn": "uta.hub.effectGateway",
@@ -257,12 +272,12 @@
     {
       "source": "openalice",
       "target": "uta",
-      "title": "查询数据、提交效应意图与运维配置"
+      "title": "经自动生成接口查询、提交意图、回传断点裁决与配置"
     },
     {
       "source": "openalice",
       "target": "uta.codemodeCli",
-      "title": "经代码化命令调用统一接口"
+      "title": "经自动生成的统一接口调用"
     },
     {
       "source": "uta",
@@ -282,7 +297,7 @@
     {
       "source": "uta.codemodeCli",
       "target": "uta.hub.effectGateway",
-      "title": "提交效应意图与控制请求"
+      "title": "提交意图、断点裁决与控制请求"
     },
     {
       "source": "uta.codemodeCli",
@@ -335,9 +350,34 @@
       "title": "下发配置、查询、外部写与核查"
     },
     {
+      "source": "uta.hub.approvalGate",
+      "target": "uta.effectStore",
+      "title": "记录意图版本与断点裁决"
+    },
+    {
+      "source": "uta.hub.approvalGate",
+      "target": "uta.hub.integrationRegistry",
+      "title": "核查上游在线能力"
+    },
+    {
+      "source": "uta.hub.approvalGate",
+      "target": "uta.hub.writeBoundary",
+      "title": "移交获准放行的写意图"
+    },
+    {
+      "source": "uta.hub.approvalGate",
+      "target": "uta.observationStore",
+      "title": "核对写意图所依据的观察"
+    },
+    {
       "source": "uta.hub.effectGateway",
       "target": "uta.effectStore",
       "title": "读写效应请求与执行进展"
+    },
+    {
+      "source": "uta.hub.effectGateway",
+      "target": "uta.hub.approvalGate",
+      "title": "转交写意图与断点裁决"
     },
     {
       "source": "uta.hub.effectGateway",
@@ -357,12 +397,12 @@
     {
       "source": "uta.hub.effectGateway",
       "target": "uta.hub.writeBoundary",
-      "title": "分派外部写意图、核查与撤单放弃"
+      "title": "触发结果核查与撤单放弃"
     },
     {
       "source": "uta.hub.effectGateway",
       "target": "uta.subscriptionGateway",
-      "title": "推送执行进展"
+      "title": "推送断点事件与执行进展"
     },
     {
       "source": "uta.hub.integrationRegistry",
@@ -504,6 +544,7 @@
         "uta.effectStore",
         "uta.hpcEngine",
         "uta.hub",
+        "uta.hub.approvalGate",
         "uta.hub.effectGateway",
         "uta.hub.integrationRegistry",
         "uta.hub.observationIngress",
