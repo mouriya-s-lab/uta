@@ -136,6 +136,261 @@
       "description": "意图提交方在单据未关闭、未获批且当前未处于送审态时，将其最新版本号写入审批门送审记录，并把单据与版本号组合放入在途审批线等待异步裁决。",
       "section": "写意图起草、修订与送审"
     },
+    "gherkin": {
+      "version": "sha256:b64c3e903deac772",
+      "gherkin": {
+        "feature": "观察负差分撤回、并发修订与执行断点放行（retraction_and_release_gate）",
+        "narrative": "验证执行断点在并发修订、外部裁决系统滞后回传、观察侧负差分撤回与双向闭合裁剪，以及上游瞬断交错下的版本一致性、草稿不掉包与不可逆放行边界。",
+        "background": [
+          {
+            "keyword": "Given",
+            "text": "参与协作方包括：意图提交方、外部裁决系统、中枢放行门、上游接入与后台日志裁剪器"
+          },
+          {
+            "keyword": "And",
+            "text": "持久化状态由接入注册表、观察日志存储、执行断点与外部写边界四个契约盒子共同持有"
+          }
+        ],
+        "rules": [
+          {
+            "id": "revision-vs-stale-ruling",
+            "title": "并发修订后滞后的旧版外部裁决绝不放行新版本，且草稿全程不可掉包",
+            "description": "已放行尝试必已准入写边界车道，且流经待准入与待记放行线的信封草稿始终与获批绑定草稿完全一致。",
+            "sourceKeys": [
+              "property:releasedMatchesLatestAndAdmitted",
+              "target:witnessStaleApprovalRejectedAfterRevision"
+            ],
+            "scenarios": [
+              {
+                "id": "stale-ruling-conflict",
+                "title": "单据送审后遭并发修订，滞后抵达的旧版批准触发版本冲突",
+                "kind": "witness",
+                "tags": [
+                  "版本一致性",
+                  "并发交错"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "意图提交方基于当前净有效观察起草第 1 版写意图单据并送交外部裁决"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "在外部裁决回传前，意图提交方并发修订该单据升级至第 2 版"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "外部裁决系统随后消费在途的第 1 版请求并回传「批准」"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "执行断点精确识别期望版本落后于最新版本并返回「版本冲突已拒绝」"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "新版本意图不会被旧裁决误放行，待准入与待放行线草稿全程与获批版本一致"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessStaleApprovalRejectedAfterRevision",
+                  "action:reviseDraft",
+                  "action:ruleOnTicket"
+                ],
+                "traceTarget": "witnessStaleApprovalRejectedAfterRevision"
+              }
+            ]
+          },
+          {
+            "id": "basis-retraction-blocks-unreleased-keeps-released",
+            "title": "放行前依据被负差分撤回必须优雅关单；放行后原依据撤回绝不撤销已放行外部写",
+            "description": "严格隔离观察宇宙的可撤回性与效应宇宙的不可逆性：未放行单据在依据失效时立即阻断并关单，已放行写记录则永久保留。",
+            "sourceKeys": [
+              "property:noNewReleaseWithInvalidBasis",
+              "property:minusDeltaConfinedToObsUniverse",
+              "target:witnessRetractedBasisClosesApprovedTicket",
+              "target:witnessMinusAfterReleaseKeepsEffectIntact"
+            ],
+            "scenarios": [
+              {
+                "id": "retract-before-release-closes",
+                "title": "单据获批后放行前，原观察依据被负差分撤回导致优雅关单不放行",
+                "kind": "witness",
+                "tags": [
+                  "依据失效拦截"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "单据已基于正向观察位点获批，但尚未记录正式放行"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "上游接入对该单据依赖的原正向观察追加负差分撤回"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "中枢放行门检测到该单据观察依据不再健全"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "放行门阻断放行，并以「观测依据失效」优雅关闭单据，不写入任何外部写放行记录"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessRetractedBasisClosesApprovedTicket",
+                  "action:retractObservation",
+                  "action:closeBasisLost"
+                ],
+                "traceTarget": "witnessRetractedBasisClosesApprovedTicket"
+              },
+              {
+                "id": "retract-after-release-keeps-effect",
+                "title": "单据正式放行进入写边界后，原观察依据遭负差分撤回但已放行写记录不可逆保留",
+                "kind": "witness",
+                "tags": [
+                  "效应不可逆"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "获批单据已通过能力核查、钉住依据与写边界准入，并完成不可逆放行登记"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "上游接入事后对该单据原依据位点追加负差分撤回"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "该单据的已放行状态与写边界车道中的写尝试记录完整保留，绝不被反标为未发出"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessMinusAfterReleaseKeepsEffectIntact",
+                  "action:finalizeRelease",
+                  "action:retractObservation"
+                ],
+                "traceTarget": "witnessMinusAfterReleaseKeepsEffectIntact"
+              }
+            ]
+          },
+          {
+            "id": "pin-protects-from-compaction",
+            "title": "放行在途的观察依据全程受钉住保护，同时不妨碍并发裁剪其他未钉住历史位点",
+            "description": "依据钉住至放行落定前绝不会被后台日志裁剪器误删，且日志裁剪始终维持撤回对双向闭合。",
+            "sourceKeys": [
+              "property:inflightReleaseBasisPinnedAndUncompacted",
+              "target:witnessPinnedBasisProtectedFromCompaction"
+            ],
+            "scenarios": [
+              {
+                "id": "pinned-protected-unpinned-compacted",
+                "title": "在途依据受钉住保护免遭回收，同时其他未钉住历史观察被并发闭合裁剪",
+                "kind": "witness",
+                "tags": [
+                  "钉住防裁剪"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "中枢放行门已为待放行单据在观察日志中钉住其观察依据，同时日志中存在其他未钉住历史位点"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "后台日志裁剪器并发执行双向闭合裁剪"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "未钉住的历史位点（或成对撤回对）被成功回收"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "所有在途待准入与待记放行单据的依据位点全程受钉住覆盖且零被裁剪"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessPinnedBasisProtectedFromCompaction",
+                  "action:pinTicketBasis",
+                  "action:compactUnpinned"
+                ],
+                "traceTarget": "witnessPinnedBasisProtectedFromCompaction"
+              }
+            ]
+          },
+          {
+            "id": "disconnect-holds-vs-online-unsupported-closes",
+            "title": "上游瞬断只暂挂等待重连，仅当上游在线明确声明不支持时才关闭单据",
+            "description": "杜绝网络抖动导致合法获批单据被误杀；只有在线收到明确的 Unsupported 判定才以能力不支持关单。",
+            "sourceKeys": [
+              "property:noUnsupportedCloseWhileDisconnected",
+              "target:witnessTransientDisconnectHoldsThenReleases",
+              "target:witnessUnsupportedOnlineClosesTicket"
+            ],
+            "scenarios": [
+              {
+                "id": "transient-disconnect-recovers",
+                "title": "上游瞬断暂挂单据不关单，重连恢复可用后顺利完成放行",
+                "kind": "witness",
+                "tags": [
+                  "瞬断容错"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "已获批单据在核查上游能力时遭遇上游会话瞬断（返回不可用）"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢放行门将该单据暂挂等待，随后上游重新建立会话并上报写能力「可用」"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "中枢重新核查能力并推进钉住、准入与放行"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "该单据未被误关闭，并在恢复后顺利完成放行进入写边界车道"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessTransientDisconnectHoldsThenReleases",
+                  "action:closeUpstreamSession",
+                  "action:openUpstreamSession"
+                ],
+                "traceTarget": "witnessTransientDisconnectHoldsThenReleases"
+              },
+              {
+                "id": "online-unsupported-closes",
+                "title": "上游在线明确声明不支持写能力时优雅关闭单据",
+                "kind": "witness",
+                "tags": [
+                  "明确不支持"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "上游处于在线会话状态，并明确上报目标写能力为「不支持」"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢放行门核查能力并在关单前再次核实上游在线不支持"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "单据被准确关闭为「上游能力不支持」，且不产生任何外部写放行"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessUnsupportedOnlineClosesTicket",
+                  "action:checkReleaseCap",
+                  "action:closeUnsupported"
+                ],
+                "traceTarget": "witnessUnsupportedOnlineClosesTicket"
+              }
+            ]
+          }
+        ]
+      }
+    },
     "module": {
       "version": "sha256:07810e6ca74b45cf",
       "title": "观察负差分撤回、并发修订与执行断点放行",

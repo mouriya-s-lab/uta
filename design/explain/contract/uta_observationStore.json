@@ -45,6 +45,210 @@
       "summary": "记录每条负向撤回位点所精确抵消的那一条正向观测位点。",
       "description": "建立负向位点到被撤回正向位点的一对一单射血缘，禁止对负向位点再次撤回或对同一正向位点重复撤回。"
     },
+    "gherkin": {
+      "version": "sha256:d2d94284f735a3ba",
+      "gherkin": {
+        "feature": "可撤回观察日志存储（uta_observationStore）",
+        "narrative": "持久化只读观察流的纪元锚点、正向观察与负向撤回谱系，提供依据钉住防裁剪保护与双向闭合日志裁剪。",
+        "background": [
+          {
+            "keyword": "Given",
+            "text": "观察日志维护位点归属流、纪元、正负符号、撤回映射、当前纪元活跃集、已裁剪集与活跃钉住表"
+          }
+        ],
+        "rules": [
+          {
+            "id": "journal-invariant",
+            "title": "日志谱系、钉住集合与已裁剪集合在任意操作后保持完全一致",
+            "description": "始终满足可撤回增量谱系合法性、双向闭合裁剪约束，且每条活跃钉住凭据均非空、指向已登记位点且与已裁剪集合无交集。",
+            "sourceKeys": [
+              "inv:state"
+            ],
+            "scenarios": [
+              {
+                "id": "journal-inv-guard",
+                "title": "已钉住位点与已裁剪位点严格互斥且钉住集合非空",
+                "kind": "invariant",
+                "tags": [
+                  "状态铁律"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "观察日志经过任意纪元切换、正负追加、钉住解钉与日志裁剪序列"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "校验日志状态不变量"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "所有钉住集合非空且未被裁剪，已裁剪集合满足撤回对双向闭合，谱系合法性恒成立"
+                  }
+                ],
+                "sourceKeys": [
+                  "inv:state"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "monotonic-epoch-and-append",
+            "title": "开启新纪元严格递增并清空同流旧纪元活跃集；仅在当前最新纪元追加观察",
+            "description": "断线重连开启新纪元时写入缺口锚点并淘汰同流旧纪元位点，确保基于旧纪元的依据自动失效。",
+            "sourceKeys": [
+              "op:openEpoch",
+              "op:appendPlus",
+              "op:appendMinus"
+            ],
+            "scenarios": [
+              {
+                "id": "open-epoch-clears-old",
+                "title": "为观察流开启更高纪元时仅淘汰该流的旧纪元活跃位点",
+                "kind": "behavior",
+                "tags": [
+                  "纪元切换"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "新纪元号严格大于该流所有历史位点的纪元号，且锚点位点尚未使用"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "开启新纪元并写入纪元锚点位点"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "记录锚点位点归属与新纪元，同时将该流原有活跃位点全部移出当前活跃集（不影响其他流）"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:openEpoch"
+                ]
+              },
+              {
+                "id": "append-plus-latest-epoch",
+                "title": "正向观察只能追加到已开启的当前最新纪元",
+                "kind": "behavior",
+                "tags": [
+                  "正向追加"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "目标观察流已开启该纪元且不存在更高纪元，且新位点尚未使用"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "追加正向观察位点"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "新位点记为正向增量并加入当前纪元活跃集"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:appendPlus"
+                ]
+              },
+              {
+                "id": "append-minus-only-net-active",
+                "title": "负向撤回只能针对当前净有效且未裁剪的正向位点追加",
+                "kind": "behavior",
+                "tags": [
+                  "负差分撤回"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "目标位点属于当前净有效且未裁剪集合，且负向位点标识尚未使用"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "追加指向目标位点的负向撤回"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "负向位点继承目标的流与纪元、记为负向并建立撤回指向，加入当前纪元活跃集"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "若目标已被撤回、已换代或已裁剪，则调用被契约拒绝"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:appendMinus"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "pin-and-closed-compaction",
+            "title": "仅允许钉住健全依据，且日志裁剪必须避开钉住并成对闭合回收",
+            "description": "放行前钉住保护观测依据免遭保留期回收，解钉后可由裁剪器按双向闭合规则安全回收。",
+            "sourceKeys": [
+              "op:pinBasis",
+              "op:unpinBasis",
+              "op:compactObs"
+            ],
+            "scenarios": [
+              {
+                "id": "pin-sound-basis",
+                "title": "对当前健全的非空依据集合登记钉住凭据",
+                "kind": "behavior",
+                "tags": [
+                  "依据钉住"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "凭据标识未使用，且依据集合非空并全部属于当前净有效未裁剪观测"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "调用钉住依据端口"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "登记钉住凭据以阻断裁剪；后续调用解钉端口可安全移除保护"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:pinBasis",
+                  "op:unpinBasis"
+                ]
+              },
+              {
+                "id": "compact-enforces-closure-and-pins",
+                "title": "裁剪触碰已钉住位点或拆散撤回对时被契约拒绝，合法闭合裁剪生效",
+                "kind": "refusal",
+                "tags": [
+                  "闭合裁剪"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "待裁剪集合包含任一被钉住位点，或仅包含撤回对的正向/负向单边"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试执行日志裁剪"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被契约拒绝；只有未钉住且满足双向闭合的集合才允许写入已裁剪集并移出活跃集"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:compactObs"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
     "inv:state": {
       "version": "sha256:74269679361e1fcc",
       "title": "谱系合法、裁剪闭合与钉住保护不变量",

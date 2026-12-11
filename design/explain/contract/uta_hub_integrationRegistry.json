@@ -21,6 +21,186 @@
       "summary": "记录每条只读数据流已发布的物理列结构定义。",
       "description": "将只读数据流键映射到对应的列物理类型清单，供盯盘程序编译期校验与 HPC 指标引擎段池准入核对使用。"
     },
+    "gherkin": {
+      "version": "sha256:5832ac9e1343a682",
+      "gherkin": {
+        "feature": "上游接入与映射治理注册表（uta_hub_integrationRegistry）",
+        "narrative": "统一维护上游在线会话能力、只读流物理列模式与可写信封映射规则，并作为外部写进入写屏障前的联合门禁。",
+        "background": [
+          {
+            "keyword": "Given",
+            "text": "注册表维护在线会话能力表、只读流列模式表与信封映射规则表"
+          }
+        ],
+        "rules": [
+          {
+            "id": "session-and-capability",
+            "title": "离线恒返回不可用，在线不许上报不可用且未声明能力返回未知",
+            "description": "清晰区分上游瞬断离线（Unavailable）、在线明确不支持（Unsupported）与在线未声明（Unknown）。",
+            "sourceKeys": [
+              "inv:state",
+              "op:openSession",
+              "op:closeSession",
+              "op:queryCapability"
+            ],
+            "scenarios": [
+              {
+                "id": "open-session-rejects-unavailable",
+                "title": "在线会话能力表中禁止包含「不可用」判定",
+                "kind": "refusal",
+                "tags": [
+                  "状态铁律"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "上游接入点准备建立在线会话"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "上报的能力映射中某项能力的值为「不可用」"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "建连调用被契约拒绝；「不可用」专属于会话离线状态"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:openSession",
+                  "inv:state"
+                ]
+              },
+              {
+                "id": "query-capability-distinguishes-states",
+                "title": "查询能力精确区分离线不可用、在线未声明未知与在线声明值",
+                "kind": "behavior",
+                "tags": [
+                  "能力语义"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "某上游会话未在线（或已被关闭），另一上游在线但未声明写能力"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "分别查询两者的写能力判定"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "离线会话返回「不可用」，在线未声明返回「未知」，在线已声明则原样返回「可用」或「不支持」"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:queryCapability",
+                  "op:closeSession"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "read-schema-and-envelope-rules",
+            "title": "支持发布/查询只读流物理列模式并按上游与能力安装信封映射规则",
+            "description": "未发布列模式的流查询返回空，已安装的映射规则按来源与能力键独立更新覆盖。",
+            "sourceKeys": [
+              "op:publishReadSchema",
+              "op:queryReadSchema",
+              "op:installEnvelopeRule"
+            ],
+            "scenarios": [
+              {
+                "id": "publish-and-query-schema",
+                "title": "发布只读列模式后按流键精确查回，未发布流返回空",
+                "kind": "behavior",
+                "tags": [
+                  "只读模式"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "流 sk1 已发布列模式，流 sk2 尚未发布"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "分别查询 sk1 与 sk2 的只读列模式"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "sk1 返回已发布的物理列模式，sk2 返回空"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:publishReadSchema",
+                  "op:queryReadSchema"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "write-gate-verdict",
+            "title": "外部写门禁联合校验在线能力、映射规则、信封完整性并投影标签",
+            "description": "按会话离线 → 能力未知 → 能力不支持 → 未配置规则 → 信封校验的严格顺序门禁，全通过时输出合并标签后的放行就绪结果。",
+            "sourceKeys": [
+              "op:checkWriteGate",
+              "type:GateVerdict",
+              "type:GateReady"
+            ],
+            "scenarios": [
+              {
+                "id": "gate-ready-with-tags",
+                "title": "能力可用、规则已装且信封合法时放行并投影完整标签",
+                "kind": "behavior",
+                "tags": [
+                  "写门禁通过"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "上游在线且写能力为「可用」，已安装信封映射规则，且请求草稿通过信封与衍生品校验"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "执行外部写门禁核查"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回放行就绪结果，携带草稿来源标签与规则注入标签的并集"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:checkWriteGate"
+                ]
+              },
+              {
+                "id": "gate-blocks-unready-or-invalid",
+                "title": "会话离线、能力未知/不支持、缺映射规则或信封校验失败时按因阻断",
+                "kind": "behavior",
+                "tags": [
+                  "失败封闭"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "上游离线、能力未知或不支持、未安装信封规则，或草稿未通过信封校验"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "执行外部写门禁核查"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "依次精确返回「门禁不可用」「门禁未知」「门禁不支持」「未配置映射规则」或具体信封校验错误，绝不返回就绪"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:checkWriteGate"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
     "inv:state": {
       "version": "sha256:e326cc3df7148d33",
       "title": "在线会话不含离线占位状态",

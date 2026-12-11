@@ -39,6 +39,270 @@
       "summary": "记录每笔已准入写尝试属于「正常写」还是「队头撤单」。",
       "description": "与尝试所属泳道表严格同域，用于分别约束每条泳道内活跃正常写与活跃队头撤单的并发上限。"
     },
+    "gherkin": {
+      "version": "sha256:25d68511d4b1b242",
+      "gherkin": {
+        "feature": "外部写边界（uta_hub_writeBoundary）",
+        "narrative": "中枢唯一外部写出口：按写泳道串行隔离正常写与队头撤单，在不可逆写屏障处校验信封合法性，并诚实收敛每笔写尝试的唯一终态。",
+        "background": [
+          {
+            "keyword": "Given",
+            "text": "外部写边界为每笔写尝试维护所属泳道、角色（正常写或队头撤单）、撤单目标、过屏障集合、终态表与放弃等待集合"
+          }
+        ],
+        "rules": [
+          {
+            "id": "lane-concurrency-and-admit",
+            "title": "每条泳道至多一笔活跃正常写与一笔同泳道队头撤单",
+            "description": "普通写仅在泳道清空（既有尝试均已定终态或已放弃等待）时准入；队头撤单仅能指向同泳道一笔已过屏障且未决的在途尝试。",
+            "sourceKeys": [
+              "inv:state",
+              "op:admitNormal",
+              "op:admitCancelHead"
+            ],
+            "scenarios": [
+              {
+                "id": "admit-normal-clear",
+                "title": "泳道无未决尝试时准入新正常写",
+                "kind": "behavior",
+                "tags": [
+                  "泳道串行"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "目标泳道内所有既有尝试均已收敛终态或已标记放弃等待"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "为全新写尝试标识 a1 申请普通写准入"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回「准入通过」，登记 a1 归属该泳道且角色为「正常写」"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:admitNormal"
+                ]
+              },
+              {
+                "id": "admit-normal-blocked",
+                "title": "泳道尚有未决且未放弃的在途尝试时拒绝第二笔正常写",
+                "kind": "behavior",
+                "tags": [
+                  "并发互斥"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "目标泳道内仍存在至少一笔未定终态且未放弃等待的在途尝试"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "申请准入另一笔普通写尝试 a2"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回「泳道占用受阻」，状态保持不变"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:admitNormal"
+                ]
+              },
+              {
+                "id": "admit-cancel-head",
+                "title": "仅允许对已过屏障、未定终态且未放弃的目标准入唯一一笔同泳道队头撤单",
+                "kind": "behavior",
+                "tags": [
+                  "队头撤单"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "目标尝试 a1 已越过写屏障、尚未定终态且未被放弃，且其所在泳道暂无活跃队头撤单"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "针对 a1 申请准入队头撤单尝试 c1"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回「准入通过」，登记 c1 与 a1 同泳道、角色为「队头撤单」且撤单目标指向 a1"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "若目标未过屏障、已定终态、已放弃或同泳道已有活跃撤单，则返回「泳道占用受阻」且状态不变"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:admitCancelHead",
+                  "inv:state"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "barrier-validates-envelope",
+            "title": "不可逆写屏障只在信封校验完全通过时落盘",
+            "description": "未通过信封映射与衍生品完整性校验的写尝试永远无法越过写屏障，也就无法进入外部发包阶段。",
+            "sourceKeys": [
+              "op:recordBarrier"
+            ],
+            "scenarios": [
+              {
+                "id": "barrier-valid-envelope",
+                "title": "合法信封草稿为已准入未决尝试记下不可逆写屏障",
+                "kind": "behavior",
+                "tags": [
+                  "写屏障"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "写尝试 a1 已准入、尚未越过写屏障且尚未定终态"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "调用信封校验函数确认所附规则与草稿返回「校验通过」"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "记录 a1 的写屏障"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "a1 进入已越过写屏障集合"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:recordBarrier"
+                ]
+              },
+              {
+                "id": "barrier-reject-invalid-envelope",
+                "title": "信封规则或草稿校验不通过时禁止落写屏障",
+                "kind": "refusal",
+                "tags": [
+                  "非法载荷拦截"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "信封草稿版本失配或缺少锚点/衍生品特殊字段"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试为该写尝试登记写屏障"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被契约拒绝，该尝试不会越过写屏障"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:recordBarrier"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "honest-outcomes-across-barrier",
+            "title": "屏障前后终态语义严格分离，且放弃等待从不伪造终态",
+            "description": "未越过写屏障的尝试只能过期收敛为「屏障前未发出」；已过屏障的尝试绝不允许被标为「屏障前未发出」，只能收敛为上游或核查确认的四种真实终态；放弃等待仅释放泳道阻塞而不写入假终态。",
+            "sourceKeys": [
+              "inv:state",
+              "op:expireUnbarriered",
+              "op:settleOutcome",
+              "op:abandonWaiting"
+            ],
+            "scenarios": [
+              {
+                "id": "expire-before-barrier",
+                "title": "未越过写屏障的尝试可安全过期为「屏障前未发出」",
+                "kind": "behavior",
+                "tags": [
+                  "未发出收敛"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "写尝试 a1 已准入、从未越过写屏障且尚未定终态"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "执行未过屏障尝试过期清理"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "a1 的终态记为「屏障前未发出」并释放泳道"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:expireUnbarriered"
+                ]
+              },
+              {
+                "id": "settle-after-barrier-forbids-notsent",
+                "title": "已过屏障的尝试禁止被收敛为「屏障前未发出」，且终态至多写入一次",
+                "kind": "refusal",
+                "tags": [
+                  "终态诚实性"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "写尝试 a1 已越过写屏障"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试为其写入终态「屏障前未发出」，或在已有终态后再次写入终态"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被契约拒绝；已过屏障尝试只能唯一一次收敛为上游已接受/已拒绝或核查确认存在/不存在"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:settleOutcome",
+                  "inv:state"
+                ]
+              },
+              {
+                "id": "abandon-unblocks-without-faking-outcome",
+                "title": "放弃等待仅对已过屏障未决尝试解除泳道阻塞，保留过屏障记录待后续归因",
+                "kind": "behavior",
+                "tags": [
+                  "放弃等待"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "写尝试 a1 已越过写屏障、尚未定终态且此前未被标记放弃"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "将 a1 标记为放弃等待"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "a1 进入已放弃等待集合以解除同泳道阻塞"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "a1 仍留在已过屏障集合且不写入任何虚假终态，后续收到回报或核查仍可诚实收敛"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:abandonWaiting"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
     "inv:state": {
       "version": "sha256:bb10a53b36ff50a8",
       "title": "泳道并发、同道撤单与屏障终态不变量",

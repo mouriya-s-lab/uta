@@ -133,6 +133,278 @@
       "description": "外部交易场所收到在途写信封后先检查幂等栅栏：若该尝试已被先行取证拉闸则直接拒收不留任何执行记录；否则按执行成功或被拒记入场所真值账本，并按网络环境决定投递或丢失同步回执。",
       "section": "外部场所执行、回报与取证答复"
     },
+    "gherkin": {
+      "version": "sha256:399d951057ff81dc",
+      "gherkin": {
+        "feature": "写边界屏障、信封门禁、崩溃恢复与结果归因（write_barrier_and_resolution）",
+        "narrative": "推演外部写经信封与嵌入式衍生品门禁、持久写屏障落盘、中枢崩溃重启、场所幂等栅栏、队头撤单与放弃等待后的结果诚实归因，确保至多一次执行与对外部真值零谎报。",
+        "background": [
+          {
+            "keyword": "Given",
+            "text": "参与协作方包括：中枢写边界（可崩溃重启）、外部交易场所与上游接入、以及崩溃环境"
+          },
+          {
+            "keyword": "And",
+            "text": "持久化状态由接入注册表、观察日志存储与外部写边界三个契约盒子持有，在途网络包与场所真值账本跨中枢崩溃保留"
+          }
+        ],
+        "rules": [
+          {
+            "id": "envelope-and-derivative-gate-before-barrier",
+            "title": "未过信封与衍生品特殊字段门禁的尝试绝不越过写屏障或抵达外部场所",
+            "description": "凡越过写屏障或进入场所真值账本的写尝试，必已安装映射规则、字段完整且标签投影同时保留来源与注入标签。",
+            "sourceKeys": [
+              "property:barrierEnvelopeAndDerivativeValid",
+              "target:witnessEmbeddedDerivativeRejectedWhenMissingFieldAndAcceptedWhenComplete"
+            ],
+            "scenarios": [
+              {
+                "id": "derivative-gate-two-way",
+                "title": "缺特殊字段的嵌入式衍生品被门禁拦下失效为未发出，补齐后越障执行成功",
+                "kind": "witness",
+                "tags": [
+                  "衍生品门禁",
+                  "失败封闭"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "上游在线可用并已安装含锚点字段与衍生品特殊字段的信封映射规则"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "一笔缺少衍生品特殊字段的嵌入式衍生品写尝试提交写门禁核查"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "该尝试被门禁拦截、不落写屏障、不发往场所，并诚实收敛为「屏障前未发出」"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "随后另一笔补齐全部特殊字段的嵌入式衍生品尝试进入写门禁"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "该尝试顺利通过门禁、落持久写屏障并在外部场所真实执行收敛"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessEmbeddedDerivativeRejectedWhenMissingFieldAndAcceptedWhenComplete",
+                  "action:hubCheckWriteGate",
+                  "action:hubRecordBarrier"
+                ],
+                "traceTarget": "witnessEmbeddedDerivativeRejectedWhenMissingFieldAndAcceptedWhenComplete"
+              }
+            ]
+          },
+          {
+            "id": "barrier-at-most-once-and-crash-recovery",
+            "title": "屏障先行且至多一次发送：屏障前崩溃安全收敛未发出，屏障后崩溃凭回报或取证归因",
+            "description": "未落持久屏障绝不发包；中枢崩溃重启绝不盲目重发已越障尝试，消除外部场所双倍执行。",
+            "sourceKeys": [
+              "property:barrierBeforeSendAndAtMostOnce",
+              "property:outcomeHonestToVenueTruth",
+              "target:witnessCrashBeforeBarrierExpiresNotSent",
+              "target:witnessCrashAfterBarrierReconcilesFound"
+            ],
+            "scenarios": [
+              {
+                "id": "crash-before-barrier",
+                "title": "准入后在写屏障落盘前发生中枢崩溃，重启后诚实收敛为「屏障前未发出」",
+                "kind": "witness",
+                "tags": [
+                  "屏障前崩溃"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "一笔合法写草稿已准入车道，但尚未落盘持久写屏障"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢写边界突发崩溃重启，清空全部进程内内存队列"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "重启后中枢不重发该尝试，而是调用未越障失效将其诚实记为「屏障前未发出」"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "外部场所真值账本对该尝试保持零执行记录"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessCrashBeforeBarrierExpiresNotSent",
+                  "action:crash",
+                  "action:hubExpireUnbarriered"
+                ],
+                "traceTarget": "witnessCrashBeforeBarrierExpiresNotSent"
+              },
+              {
+                "id": "crash-after-barrier-obs-reconcile",
+                "title": "落屏障发包后中枢崩溃且丢失同步回执，重启后凭观察日志回报归因为「核查确认存在」",
+                "kind": "witness",
+                "tags": [
+                  "屏障后恢复",
+                  "观察归因"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "写尝试已落持久写屏障并发往外部场所，且场所已真实执行但同步回执丢失"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢写边界崩溃重启，随后外部场所将真实执行结果回流至观察日志回报流"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "中枢读取当前纪元净有效观察回报执行归因"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "写边界将该尝试诚实收敛为「核查确认存在」，与场所真值完全一致"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessCrashAfterBarrierReconcilesFound",
+                  "action:crash",
+                  "action:hubReconcileFromObs"
+                ],
+                "traceTarget": "witnessCrashAfterBarrierReconcilesFound"
+              }
+            ]
+          },
+          {
+            "id": "probe-fences-late-write",
+            "title": "主动取证若早于迟到写包抵达场所，必须先落幂等栅栏再答复不存在",
+            "description": "彻底消除“先判不存在释放业务、随后迟到写包在场所成交”的危险脑裂。",
+            "sourceKeys": [
+              "property:outcomeHonestToVenueTruth",
+              "target:witnessProbeFencesLateWriteAndSettlesAbsent"
+            ],
+            "scenarios": [
+              {
+                "id": "probe-fences-late-packet",
+                "title": "主动取证先于迟到写包到达场所并落栅栏，迟到写包被拦下且中枢诚实收敛为不存在",
+                "kind": "witness",
+                "tags": [
+                  "幂等栅栏",
+                  "网络乱序"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "写尝试已落屏障并发出在途信封，但该写包尚在网络延迟中未抵达外部场所"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢发起的主动取证先一步抵达场所，场所查无记录后原子落幂等栅栏并答复「不存在」"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "迟到的在途写信封随后抵达外部场所"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "外部场所凭幂等栅栏直接拦截丢弃该迟到写包（零执行）"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "中枢消费取证答复后将该尝试诚实收敛为「核查确认不存在」"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessProbeFencesLateWriteAndSettlesAbsent",
+                  "action:venueAnswerProbe",
+                  "action:venueProcessWrite"
+                ],
+                "traceTarget": "witnessProbeFencesLateWriteAndSettlesAbsent"
+              }
+            ]
+          },
+          {
+            "id": "cancel-head-and-abandon-honesty",
+            "title": "队头撤单获受理绝不伪造原单终态；人工放弃解锁车道后仍诚实归因迟到回报",
+            "description": "撤单只是独立的撤单尝试，放弃只是释放车道阻塞的调度动作，两者都绝不能篡改客观外部真值。",
+            "sourceKeys": [
+              "property:cancelHeadNeverFalsifiesOriginal",
+              "property:abandonHonestAttribution",
+              "target:witnessCancelHeadAcceptedWhileOriginalExecuted",
+              "target:witnessAbandonUnblocksAndLateReportAttributes"
+            ],
+            "scenarios": [
+              {
+                "id": "cancel-head-vs-original-filled",
+                "title": "队头撤单自身获场所受理，而原单其实已在场所成交并最终归因为「核查确认存在」",
+                "kind": "witness",
+                "tags": [
+                  "撤单竞态",
+                  "真值不谎报"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "一笔已落屏障的普通写原单仍在途未决，中枢针对它发起同泳道队头撤单"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "队头撤单尝试获场所受理收敛，而原单在场所实际已被执行成交"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "队头撤单的受理结果绝不会把原单错误记为「不存在」或「未发出」"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "原单最终依据场所真实回报诚实收敛为「核查确认存在」"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessCancelHeadAcceptedWhileOriginalExecuted",
+                  "action:hubAdmitCancelHead",
+                  "action:hubReconcileFromObs"
+                ],
+                "traceTarget": "witnessCancelHeadAcceptedWhileOriginalExecuted"
+              },
+              {
+                "id": "abandon-unblocks-then-late-attributes",
+                "title": "人工放弃释放车道后第二笔普通写顺利成交，旧单事后仍凭迟到回报归因为「核查确认存在」",
+                "kind": "witness",
+                "tags": [
+                  "放弃解锁",
+                  "迟到归因"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "旧普通写已过屏障但长时间无同步回执阻塞了写泳道"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢将旧写标记为放弃等待释放泳道，并准入第二笔普通写使其顺利成交"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "随后外部场所回流了旧普通写的迟到执行回报"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "旧写虽已被放弃等待但从未被伪造终态，最终仍凭观察回报诚实归因为「核查确认存在」"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessAbandonUnblocksAndLateReportAttributes",
+                  "action:hubAbandonWaiting",
+                  "action:hubReconcileFromObs"
+                ],
+                "traceTarget": "witnessAbandonUnblocksAndLateReportAttributes"
+              }
+            ]
+          }
+        ]
+      }
+    },
     "module": {
       "version": "sha256:18199e3daf9946cc",
       "title": "写边界屏障、信封门禁、崩溃恢复与结果归因",
