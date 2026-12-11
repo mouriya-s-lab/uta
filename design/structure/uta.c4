@@ -15,10 +15,6 @@ specification {
 }
 
 model {
-  operator = actor '操作员' {
-    description '配置上游接入、审批交易意图并管理中枢运行'
-  }
-
   uta = system 'UTA' {
     description '事件驱动的统一交易与行情中枢，隔离只读观察与可写效应'
 
@@ -144,7 +140,7 @@ model {
 
     codemodeCli = container 'CodeMode CLI' {
       technology 'CLI application'
-      description '按上游在线能力动态生成代码化命令，供 AI 与操作员查询数据、提交意图、审批与运维'
+      description '按上游在线能力动态生成代码化命令，封装中枢同一套统一接口供下游调用'
       metadata {
         group '下游接入'
       }
@@ -158,7 +154,7 @@ model {
 
   openalice = system 'OpenAlice' {
     #external
-    description '通过代码化命令交互并接收事件与信号通知的 AI 与工作台系统'
+    description '通过统一接口与事件订阅端点接入 UTA 的 AI 与工作台系统'
   }
 
   autoquant = system 'AutoQuant v3' {
@@ -167,16 +163,15 @@ model {
   }
 
   // L1 系统上下文关系
-  operator -> uta '审批意图并运维配置'
-  openalice -> uta '以命令查询并提交意图'
-  uta -> openalice '推送信号与执行进展'
+  openalice -> uta '调用统一接口查询、提交意图、审批与配置'
+  uta -> openalice '经 MCP（事件驱动注入）与 Webhook 推送事件'
   autoquant -> uta '订阅原始与指标数据源'
   uta -> providers '订阅行情、查询并提交外部写'
 
   // L2 UTA 容器层关系
-  operator -> uta.codemodeCli '执行审批与运维配置'
-  openalice -> uta.codemodeCli '以命令查询并提交意图'
-  uta.subscriptionGateway -> openalice '经 MCP 与 Webhook 推送事件'
+  openalice -> uta.codemodeCli '经代码化命令调用统一接口'
+  openalice -> uta.hub '直连中枢同一套接口'
+  uta.subscriptionGateway -> openalice '经 MCP（事件驱动注入）与 Webhook 推送事件'
   autoquant -> uta.subscriptionGateway '订阅原始与指标数据源'
   uta.upstream -> providers '订阅行情、查询并提交外部写'
 
@@ -189,7 +184,7 @@ model {
   uta.hpcEngine -> uta.hub '回流基础与衍生指标流'
   uta.hub -> uta.subscriptionGateway '推送订阅事件与指标信号'
   uta.subscriptionGateway -> uta.hub '注册订阅并确认消费进度'
-  uta.codemodeCli -> uta.hub '转发查询、意图、审批与控制'
+  uta.codemodeCli -> uta.hub '转发至中枢同一套接口'
 
   // L3 中枢引擎组件层关系
   uta.upstream -> uta.hub.integrationRegistry '上报会话与能力声明'
@@ -220,7 +215,10 @@ model {
 
   uta.codemodeCli -> uta.hub.readCoordinator '查询观察与按需读'
   uta.codemodeCli -> uta.hub.integrationRegistry '读取在线能力投影'
-  uta.codemodeCli -> uta.hub.effectGateway '提交写意图、审批与控制指令'
+  uta.codemodeCli -> uta.hub.effectGateway '提交意图、审批与控制请求'
+  openalice -> uta.hub.readCoordinator '查询观察与按需读'
+  openalice -> uta.hub.integrationRegistry '读取在线能力投影'
+  openalice -> uta.hub.effectGateway '提交意图、审批与控制请求'
 
   uta.hub.subscriptionDispatcher -> uta.hub.programRuntime '分发订阅观察事件'
   uta.hub.programRuntime -> uta.hub.readCoordinator '发起按需只读查询'
