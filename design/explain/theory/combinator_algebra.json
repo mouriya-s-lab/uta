@@ -99,6 +99,243 @@
       "summary": "在通过五折静态校验的基础上，进一步强制要求根节点属于观察宇宙且声明效应集为空，专用于一级/二级指标程序。",
       "description": "面向仅产出只读行情指标与信号的程序，在 runFiveFolds 通过后追加零效应与观察宇宙根约束；凡夹带任何副作用或以效应节点为根的图，均返回 CrossUniverseViolation 予以拒绝。"
     },
+    "gherkin": {
+      "version": "sha256:c5900c6b8713b382",
+      "gherkin": {
+        "feature": "组合子值树、双宇宙隔离与五折静态校验代数（combinator_algebra）",
+        "narrative": "把 AI 编写的盯盘与定时程序约束为静态可校验的有向无环组合子图：通过五重折叠在装载前锁死拓扑无环、字段物理契约、零宿主墙钟、观察/效应双宇宙单向边、类型排序及窗口容量。",
+        "rules": [
+          {
+            "id": "obs-universe-pure",
+            "title": "纯观察宇宙节点零副作用，且可通过观察指标门禁",
+            "description": "字段读取、池化窗口、序列归约、二元算术与比较节点全属观察宇宙，推导出的声明效应集合恒为空。",
+            "sourceKeys": [
+              "fn:runObsIndicatorFolds",
+              "fn:foldDeclaredEffects",
+              "fn:law_obsUniverseHasZeroEffects"
+            ],
+            "scenarios": [
+              {
+                "id": "law-obs-zero-effects",
+                "title": "定律：任意归约、算术与比较组合出的观察子图均零效应且通过指标门禁",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "纯观察指标"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "由字段读取、定长窗口、序列归约、二元算术和比较节点构成且满足模式与窗口容量的观察图"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "对图内每个节点运行效应推导与观察指标五折校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "每个节点的声明效应集恒为空集，且全部通过观察指标门禁"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_obsUniverseHasZeroEffects",
+                  "fn:runObsIndicatorFolds"
+                ]
+              },
+              {
+                "id": "law-obs-indicator-rejects-effects",
+                "title": "定律：带效应发射节点的图可通过普通程序五折，但必被观察指标门禁拒绝",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "指标零效应"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "一棵根节点为条件发射效应（WhenEmit）的合法组合子图"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "分别提交给普通盯盘程序五折校验与纯观察指标门禁校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "普通程序五折返回「校验通过」，而观察指标门禁恒返回「跨宇宙违规」"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_obsIndicatorRejectsEffects",
+                  "fn:runObsIndicatorFolds"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ambient-clock-forbidden",
+            "title": "程序图严禁读取宿主机环境墙钟",
+            "description": "定时行为必须通过效应标签由外部逻辑时点注入，禁止节点隐式读取物理墙钟破坏确定性回放。",
+            "sourceKeys": [
+              "fn:foldClockless",
+              "fn:runFiveFolds",
+              "fn:law_ambientClockAlwaysRejected"
+            ],
+            "scenarios": [
+              {
+                "id": "law-no-ambient-clock",
+                "title": "定律：包含环境墙钟节点的组合子图恒被五折拒绝",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "无时钟确定性"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "一棵在比较条件中引用了环境墙钟（AmbientClock）节点的组合子图"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "运行五重静态折叠校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "校验恒返回「禁止读取环境墙钟」"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_ambientClockAlwaysRejected",
+                  "fn:runFiveFolds"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "unidirectional-universes",
+            "title": "观察宇宙到效应宇宙严格单向，禁止效应结果反向流入观察计算",
+            "description": "条件发射只能消费观察宇宙守卫与依据，链式顺接只能消费效应宇宙前置动作；观察计算节点绝不能引用效应节点输出。",
+            "sourceKeys": [
+              "fn:foldUniverseOk",
+              "fn:runFiveFolds",
+              "fn:law_effToObsBackEdgeRejected"
+            ],
+            "scenarios": [
+              {
+                "id": "law-no-back-edge",
+                "title": "定律：观察比较节点引用效应发射节点作为输入时恒被拒为跨宇宙违规",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "双宇宙单向门禁"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "一个比较节点将条件发射效应（WhenEmit）节点的结果当作左操作数"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "运行五重静态折叠校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "校验恒返回「跨宇宙违规」，锁死双宇宙单向隔离"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_effToObsBackEdgeRejected",
+                  "fn:foldUniverseOk"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "exact-static-derivation",
+            "title": "合法链式组合子图静态精确推导所需输入槽位与全部效应白名单",
+            "description": "定时器与回调链无需运行时自报权限，其输入槽位与效应标签集合完全由静态折叠精确抽出。",
+            "sourceKeys": [
+              "fn:foldRequiredSlots",
+              "fn:foldDeclaredEffects",
+              "fn:law_timerChainDerivesExactEffects"
+            ],
+            "scenarios": [
+              {
+                "id": "law-timer-chain-derivation",
+                "title": "定律：条件发射接链式顺接精确推导出双效应标签与所需输入槽位",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "权限静态推导"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "一棵由 0 号槽位触发效应 t1 并经链式顺接续接效应 t2 的合法组合子图"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "运行五重静态折叠并提取所需输入槽位与声明效应集合"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "五折校验返回「校验通过」"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "声明效应精确等于 {t1, t2}，所需输入槽位精确等于 {0}"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_timerChainDerivesExactEffects",
+                  "fn:foldDeclaredEffects",
+                  "fn:foldRequiredSlots"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "topo-fields-sort-pool",
+            "title": "非法拓扑、缺失或非扁平字段、类型不匹配或窗口越界均在装载前拦截",
+            "description": "五折按无环拓扑 → 字段与扁平列 → 无墙钟 → 双宇宙 → 值排序 → 池窗口容量依次门禁。",
+            "sourceKeys": [
+              "type:ValidCombDag",
+              "fn:runFiveFolds",
+              "fn:foldFieldsOk",
+              "fn:foldSort",
+              "fn:foldPoolOk"
+            ],
+            "scenarios": [
+              {
+                "id": "five-fold-failure-classes",
+                "title": "静态缺陷按确切类别拒绝装载",
+                "kind": "refusal",
+                "tags": [
+                  "五折门禁"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "候选组合子图存在环路/悬空子引用、引用未声明或非扁平字段、算术与序列类型错配，或窗口行数超过段池上限"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "运行五重静态折叠校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "分别精确返回「非法图结构」「缺失或非法字段」「值类型不匹配」或「窗口容量越界」并拒绝装载"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:runFiveFolds",
+                  "type:FoldFailure"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
     "module": {
       "version": "sha256:8447ab20fe5b6363",
       "title": "组合子值树与五折静态校验代数",

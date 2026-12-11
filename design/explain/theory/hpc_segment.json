@@ -55,6 +55,197 @@
       "summary": "随着写头单调向前推进，一旦某段序号滑出环形保留窗口，在后续任意时刻都不会重新变为存活。",
       "description": "验证两方面：若历史段号 segSeq 在 headSeq 时已不在窗口内，则写头推进到 headSeq + 1 后仍不在窗口内；且当写头达到或超过 segSeq + ringSlots 时，该段恒处于已淘汰状态，杜绝陈旧借用句柄复活读到被覆写的内存。"
     },
+    "gherkin": {
+      "version": "sha256:c78c5681468f90df",
+      "gherkin": {
+        "feature": "HPC 零拷贝列式段物理布局代数（hpc_segment）",
+        "narrative": "约束只读共享内存列式段的物理准入前提（全扁平定长列、8B 列对齐、64B SIMD 块对齐、采样周期与缺口策略、环槽容量）、单射布局指纹及不可逆环窗淘汰。",
+        "rules": [
+          {
+            "id": "flat-columns-only",
+            "title": "零拷贝段池只接纳扁平定长数值列，一律拒斥变长字节与堆引用",
+            "description": "仅 F64、I64、TsNs 属于扁平定长列；只要流模式或段规格中含 VarBytes 或 HeapRef，段池准入立即拒绝。",
+            "sourceKeys": [
+              "fn:isFlatCol",
+              "fn:checkPoolSpec",
+              "fn:law_nonFlatColAlwaysRejected"
+            ],
+            "scenarios": [
+              {
+                "id": "law-non-flat-rejected",
+                "title": "定律：含变长字节或堆引用列的段规格恒返回非扁平列拒绝",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "零拷贝边界"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "一条观察流的列模式与段规格包含 VarBytes 或 HeapRef 非扁平列"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "执行零拷贝段池准入校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "校验恒返回「非扁平列」，禁止含堆指针或变长结构的数据进入共享段池"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_nonFlatColAlwaysRejected",
+                  "fn:isFlatCol",
+                  "fn:checkPoolSpec"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "alignment-and-pool-preconditions",
+            "title": "段布局必须满足 8B 列不重叠对齐、64B 块对齐及完整的周期与环槽容量",
+            "description": "按列重复 → 模式失配 → 非扁平列 → 对齐违例 → 缺周期/缺口策略 → 环槽不足顺序逐项拦截。",
+            "sourceKeys": [
+              "fn:checkPoolSpec",
+              "fn:colsAlignedDisjoint",
+              "fn:law_misalignedBlockRejected"
+            ],
+            "scenarios": [
+              {
+                "id": "law-misaligned-rejected",
+                "title": "定律：单段字节数不满足 64B 对齐或列偏移不满足 8B 对齐恒被拒绝",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "SIMD对齐"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "段规格的每段总字节数不是 64 字节整数倍，或某列偏移不是 8 字节整数倍"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "执行段池准入校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "两种错位规格均恒返回「布局未对齐」"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_misalignedBlockRejected",
+                  "fn:checkPoolSpec"
+                ]
+              },
+              {
+                "id": "insufficient-ring-or-cadence",
+                "title": "缺少采样周期、未指定缺口策略或环槽容量不足覆盖最大借用窗口时被拒",
+                "kind": "refusal",
+                "tags": [
+                  "段池前提"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "段规格已满足扁平列与字节对齐，但采样周期为 0、缺口策略未指定，或环槽数小于 2 / 总行数小于最大借用窗口"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "执行段池准入校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "分别返回「缺少周期或断档策略」或「环槽窗口不足」"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:checkPoolSpec",
+                  "type:PoolCheck"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "injective-layout-fingerprint",
+            "title": "结构化布局指纹严格单射区分列类型、行步长与每段行数",
+            "description": "不采用有碰撞风险的哈希值，直接提取完整列规格序列、行步长与每段行数作为握手指纹。",
+            "sourceKeys": [
+              "fn:deriveLayoutFingerprint",
+              "type:LayoutFingerprint",
+              "fn:law_fingerprintDistinguishesLayout"
+            ],
+            "scenarios": [
+              {
+                "id": "law-fingerprint-injective",
+                "title": "定律：改动列类型、行步长或每段行数必产生不同布局指纹",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "防指纹碰撞"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "一份基准列式段规格，以及分别改动了行步长、每段行数或列物理类型的三份变体规格"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "分别派生结构化布局指纹并两两比较"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "任意两份不同物理布局的指纹均严格不等，绝不发生静默误读"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_fingerprintDistinguishesLayout",
+                  "fn:deriveLayoutFingerprint"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ring-eviction-irreversible",
+            "title": "环形保留窗口随最新段序号单调推进，滑出窗口的历史段不可逆淘汰",
+            "description": "段序号落于 [headSeq - ringSlots + 1, headSeq] 区间内才可读；一旦滑出窗口，随 headSeq 继续推进永不重新进入窗口。",
+            "sourceKeys": [
+              "fn:inRingWindow",
+              "fn:law_ringEvictionIrreversible"
+            ],
+            "scenarios": [
+              {
+                "id": "law-ring-eviction",
+                "title": "定律：段序号落后于环槽保留窗口后随段序推进永久失效",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "单调淘汰"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "最新段序号 headSeq 已使历史段 segSeq 滑出长度为 ringSlots 的环形窗口"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "headSeq 继续单调递增发布新段"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "历史段 segSeq 在后续任意更高段序下均恒不在保留窗口内"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_ringEvictionIrreversible",
+                  "fn:inRingWindow"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
     "module": {
       "version": "sha256:2f58f58e3ff8a151",
       "title": "HPC 列式段物理布局代数",

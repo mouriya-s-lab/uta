@@ -21,6 +21,147 @@
       "summary": "记录已完结效应请求及其唯一一次写下的最终结局。",
       "description": "将已结束处理的请求标识映射到最终结局（「已完成」或「已拒绝」），一旦写入便不可再次覆盖。"
     },
+    "gherkin": {
+      "version": "sha256:6bd10f2c79ac3d9c",
+      "gherkin": {
+        "feature": "效应请求路由网关（uta_hub_effectGateway）",
+        "narrative": "统一登记可处理的效应类别，按请求标识幂等接纳或退回效应请求，并保证每笔已受理请求至多记录一次最终完成结局。",
+        "background": [
+          {
+            "keyword": "Given",
+            "text": "效应网关维护已注册效应类别集合、已受理请求集合与请求完成结局表"
+          }
+        ],
+        "rules": [
+          {
+            "id": "idempotent-effect-routing",
+            "title": "效应提交精确区分「重复去重」「未注册退回」与「新请求受理」",
+            "description": "同一请求重投永远幂等返回重复而不二次入队；处理器尚未上线的效应标签返回未处理且不占请求号。",
+            "sourceKeys": [
+              "op:registerKind",
+              "op:submitRequest",
+              "type:SubmitVerdict"
+            ],
+            "scenarios": [
+              {
+                "id": "submit-accepted",
+                "title": "已注册效应类别的全新请求获准受理",
+                "kind": "behavior",
+                "tags": [
+                  "新请求受理"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "效应标签 ek 已注册，且请求标识 r1 尚未受理"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "向效应网关提交请求 (r1, ek)"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回「已受理」，并将 r1 记入已受理请求集合"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:registerKind",
+                  "op:submitRequest"
+                ]
+              },
+              {
+                "id": "submit-duplicate-idempotent",
+                "title": "已受理请求的重复提交命中幂等去重",
+                "kind": "behavior",
+                "tags": [
+                  "幂等去重"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "请求标识 r1 已在已受理请求集合中"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "因崩溃重投或重试再次提交 r1"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回「重复请求」，已受理请求集合保持不变，不产生第二份副作用"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:submitRequest"
+                ]
+              },
+              {
+                "id": "submit-unhandled-before-register",
+                "title": "处理器尚未注册时提交新请求被退回且不占用请求标识",
+                "kind": "behavior",
+                "tags": [
+                  "延迟注册容错"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "请求标识 r1 尚未受理，且目标效应标签 ek 尚未注册处理器"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "提交请求 (r1, ek)"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回「未注册处理」，不将 r1 记入已受理集合，待处理器上线后可安全重投"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:submitRequest"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "single-completion-outcome",
+            "title": "只有已受理请求才能写回结局，且每笔请求至多完成一次",
+            "description": "所有完成结局必须归属已受理请求，一经写回「已完成」或「已拒绝」即不可覆写。",
+            "sourceKeys": [
+              "inv:state",
+              "op:completeRequest",
+              "type:ReqOutcome"
+            ],
+            "scenarios": [
+              {
+                "id": "complete-once",
+                "title": "已受理请求首次写回完成结局成功，重复写回或未受理请求被拒绝",
+                "kind": "refusal",
+                "tags": [
+                  "单次完成"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "请求 r1 尚未被网关受理，或已经记录过完成结局"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试为 r1 写入「已完成」或「已拒绝」结局"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被契约拒绝，保证每个已受理请求至多拥有唯一最终结局"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:completeRequest",
+                  "inv:state"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
     "inv:state": {
       "version": "sha256:88470a9066d43a5f",
       "title": "结局必归属已受理请求",

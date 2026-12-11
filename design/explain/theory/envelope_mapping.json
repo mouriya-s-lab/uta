@@ -33,6 +33,199 @@
       "summary": "按版本一致、锚点字段完整、衍生品规则已配与衍生品特殊字段齐备的优先级依次检验信封草稿。",
       "description": "采用严格的失败封闭顺序：首先检查草稿与规则的模式版本是否一致；其次检查规则要求的所有锚点字段是否均已存在；若合约形态为嵌入式衍生品，进一步检查规则是否配置了非空的衍生品特殊字段且草稿已完整携带这些字段；全部满足才返回信封校验通过。"
     },
+    "gherkin": {
+      "version": "sha256:b4a0540a2daee67b",
+      "gherkin": {
+        "feature": "信封映射、衍生品校验与标签投影代数（envelope_mapping）",
+        "narrative": "将外部提供商写接口抽象为受版本、锚点字段与嵌入式衍生品特殊字段约束的信封，失败封闭拒斥不完整载荷，并在校验通过后合并来源标签与注入标签。",
+        "rules": [
+          {
+            "id": "rule-fields-disjoint",
+            "title": "信封映射规则的锚点字段与衍生品特殊字段严格互斥",
+            "description": "同一字段编号不能同时既作为通用锚点字段又作为衍生品专属特殊字段。",
+            "sourceKeys": [
+              "type:EnvelopeRule"
+            ],
+            "scenarios": [
+              {
+                "id": "disjoint-inv",
+                "title": "锚点字段与衍生品字段存在交集时无法构造合法规则",
+                "kind": "invariant",
+                "tags": [
+                  "类型不变量"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "尝试构造一条锚点字段集合与衍生品特殊字段集合有重叠的映射规则"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "校验 EnvelopeRule 类型不变量"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "构造被拒绝，杜绝字段语义冲突"
+                  }
+                ],
+                "sourceKeys": [
+                  "type:EnvelopeRule"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "version-fails-closed",
+            "title": "信封模式版本失配时一律失败封闭拒绝",
+            "description": "无论草稿是独立商品还是嵌入式衍生品、无论字段是否齐全，只要草稿版本号与规则期望版本不等，第一时间返回版本失配。",
+            "sourceKeys": [
+              "fn:validateEnvelope",
+              "fn:law_versionMismatchFailsClosed"
+            ],
+            "scenarios": [
+              {
+                "id": "law-version-mismatch",
+                "title": "定律：版本不等的独立商品与衍生品草稿恒返回版本失配",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "失败封闭"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "信封规则期望版本 v1，而待校验草稿声明版本 v2（v1 ≠ v2）"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "分别对独立商品草稿与嵌入式衍生品草稿调用信封校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "两者均恒返回「版本失配」，不放行后续步骤"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_versionMismatchFailsClosed",
+                  "fn:validateEnvelope"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "embedded-derivative-fields",
+            "title": "独立商品仅需锚点字段，嵌入式衍生品必须补齐规则与特殊字段",
+            "description": "按版本失配 → 缺锚点字段 → 缺衍生品规则 → 缺衍生品特殊字段的固定顺序失败封闭判定。",
+            "sourceKeys": [
+              "fn:validateEnvelope",
+              "fn:law_embeddedDerivativeDemandsSpecialFields",
+              "type:ContractMode"
+            ],
+            "scenarios": [
+              {
+                "id": "law-derivative-fields",
+                "title": "定律：嵌入式衍生品缺特殊字段必被拒，补齐后通过",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "衍生品门禁"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "信封规则定义了必填锚点字段 anchor 与衍生品特殊字段 optField"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "依次校验仅含 anchor 的独立商品、仅含 anchor 的嵌入式衍生品、以及同时含 anchor 与 optField 的嵌入式衍生品"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "独立商品返回「校验通过」"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "缺特殊字段的嵌入式衍生品返回「缺少衍生品特殊字段」"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "补齐特殊字段的嵌入式衍生品返回「校验通过」"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_embeddedDerivativeDemandsSpecialFields",
+                  "fn:validateEnvelope"
+                ]
+              },
+              {
+                "id": "missing-derivative-rule",
+                "title": "规则未声明衍生品特殊字段时，嵌入式衍生品草稿被拒",
+                "kind": "refusal",
+                "tags": [
+                  "失败封闭"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "规则包含锚点字段，但衍生品特殊字段集合为空"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "提交形态为「嵌入式衍生品」且包含锚点字段的草稿"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回「缺少衍生品规则」，禁止在未配置衍生品映射时冒险外发"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:validateEnvelope",
+                  "type:MappingCheck"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "tag-projection-union",
+            "title": "标签投影仅在信封校验通过后执行，并无损保留来源与注入标签",
+            "description": "合并上游自带标签与映射规则注入标签，既不丢失上游元数据也不遗漏中枢打标。",
+            "sourceKeys": [
+              "fn:projectTags",
+              "fn:law_projectTagsPreservesSourceAndInjected"
+            ],
+            "scenarios": [
+              {
+                "id": "law-tags-union",
+                "title": "定律：合法信封投影结果同时包含全部来源标签与注入标签",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "元数据打标"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "信封草稿通过校验，自带来源标签 tSrc，规则配置了注入标签 tInj"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "执行标签投影"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "投影结果集合同时包含 tSrc 与 tInj"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_projectTagsPreservesSourceAndInjected",
+                  "fn:projectTags"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
     "module": {
       "version": "sha256:6be99925aacae9ae",
       "title": "信封映射与打标代数",

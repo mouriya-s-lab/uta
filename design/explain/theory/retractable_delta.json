@@ -45,6 +45,247 @@
       "summary": "校验观测日志的流归属、纪元、符号与撤回指向四张映射在结构上完全自洽且无越界撤回。",
       "description": "要求流归属、纪元与增量符号三张映射的定义域严格一致；撤回映射的起点恰为全部负向位点，终点必须落在正向位点内（禁止对负向记录二次撤回导致“双负复活”）；同一正向位点至多被撤回一次；且每条撤回必须与目标位点位于同一观测流和同一纪元，杜绝跨流、跨纪元误撤。"
     },
+    "gherkin": {
+      "version": "sha256:70dc71294a6d37ed",
+      "gherkin": {
+        "feature": "可撤回观测增量代数（retractable_delta）",
+        "narrative": "只读观测流永不原地篡改历史：纠错通过追加指向原正向位点的负向撤回增量完成，并约束单次撤回、同流同纪元与双向闭合裁剪。",
+        "rules": [
+          {
+            "id": "lineage-well-formed",
+            "title": "谱系结构自洽：同流同纪元、单次撤回且禁止双负复活",
+            "description": "每一条负向撤回都必须且只能指向同一观察流、同一纪元内的一条正向观察，同一正向观察至多被撤回一次，绝不允许对负向记录二次撤回。",
+            "sourceKeys": [
+              "type:NatLineage",
+              "fn:validLineage"
+            ],
+            "scenarios": [
+              {
+                "id": "valid-single-retract",
+                "title": "同流同纪元的正向观察被唯一负向增量撤回",
+                "kind": "behavior",
+                "tags": [
+                  "谱系合法"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "观测流 s1 当前纪元已记录正向位点 p1"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "在同一流 s1、同一纪元追加指向 p1 的负向位点 m1"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "谱系合法性校验通过，p1 被精确标记为已撤回"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:validLineage",
+                  "type:DeltaSign"
+                ]
+              },
+              {
+                "id": "reject-double-minus-or-cross-stream",
+                "title": "跨流、跨纪元、重复撤回或撤回负向记录均破坏谱系合法性",
+                "kind": "invariant",
+                "tags": [
+                  "谱系底线",
+                  "防双负复活"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "存在指向负向位点、跨流/跨纪元目标或对同一正向位点重复指向的撤回映射"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "校验观察日志谱系合法性"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "谱系合法性判定为假，构造自然数谱系快照被类型不变式拒绝"
+                  }
+                ],
+                "sourceKeys": [
+                  "type:NatLineage",
+                  "fn:validLineage"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "minus-cancels-target-only",
+            "title": "负向撤回只精确抵消目标正向位点，绝不误伤同流其他观测",
+            "description": "净有效观测集合只排除被明确指向的目标正向位点，同流同纪元内其他正向观测完整保留。",
+            "sourceKeys": [
+              "fn:netActive",
+              "fn:law_minusCancelsTargetOnly"
+            ],
+            "scenarios": [
+              {
+                "id": "law-cancel-target-only",
+                "title": "定律：撤回 p1 后仅保留同代正向位点 p2",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "局部抵消"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "同一观察流同一纪元包含两个不同正向位点 p1 与 p2"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "追加仅指向 p1 的负向撤回位点 m 并计算净有效观测集合"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "净有效观测集合精确等于 {p2}，p1 被抵消而 p2 毫发无损"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_minusCancelsTargetOnly",
+                  "fn:netActive"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "retracted-basis-unsound",
+            "title": "包含任意已撤回或已裁剪位点的决策依据恒不健全",
+            "description": "下游策略与执行断点所依赖的观测依据集合必须非空，且全部落于当前净有效且未被裁剪的观测集合内。",
+            "sourceKeys": [
+              "fn:basisSound",
+              "fn:law_retractedBasisNeverSound"
+            ],
+            "scenarios": [
+              {
+                "id": "law-retracted-basis-rejected",
+                "title": "定律：只要依据基混入已撤回位点，健全性校验恒为假",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "依据污染阻断"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "正向位点 p 已被负向位点 m 撤回，另存在仍然有效的正向位点 q"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "分别以单独 {p} 或混合 {p, q} 作为决策依据基执行健全性校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "两次健全性判定均恒为假，彻底阻断已撤回观测混入下游决策"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_retractedBasisNeverSound",
+                  "fn:basisSound"
+                ]
+              },
+              {
+                "id": "empty-basis-rejected",
+                "title": "空依据基恒被判定为不健全",
+                "kind": "refusal",
+                "tags": [
+                  "非空前提"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "传入空的观测依据集合"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "执行依据基健全性校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "校验返回假，禁止无依据触发下游动作"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:basisSound"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "compaction-bidirectional-closure",
+            "title": "日志裁剪必须避开已钉住位点，且撤回对双向同进同出",
+            "description": "禁止单边裁剪正向位点留下悬空负向撤回，更禁止单边裁剪负向位点导致已被撤回的错误观测复活。",
+            "sourceKeys": [
+              "fn:compactionClosed",
+              "fn:law_danglingPlusCompactionRejected"
+            ],
+            "scenarios": [
+              {
+                "id": "law-paired-compaction",
+                "title": "定律：单裁正向或单裁负向均被拒绝，成对裁剪方可通过",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "防复活裁剪"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "存在撤回关系 m -> p，且两者均未被任何放行流程钉住"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "分别尝试仅裁剪 {p}、仅裁剪 {m}，以及成对裁剪 {p, m}"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "仅裁剪 {p}（悬空撤回）与仅裁剪 {m}（错误观测复活）均被闭合校验拒绝"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "成对裁剪 {p, m} 满足双向闭合性并校验通过"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_danglingPlusCompactionRejected",
+                  "fn:compactionClosed"
+                ]
+              },
+              {
+                "id": "pinned-compaction-rejected",
+                "title": "触碰任意已钉住位点的裁剪请求立即被拒绝",
+                "kind": "refusal",
+                "tags": [
+                  "钉住保护"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "位点 p 正处于活跃钉住保护集合内"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试将包含 p 的位点集合纳入日志裁剪目标"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "裁剪闭合性判定为假，拒绝回收受保护依据"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:compactionClosed"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
     "module": {
       "version": "sha256:8b6acf171cda58df",
       "title": "可撤回观测增量代数",

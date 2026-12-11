@@ -27,6 +27,191 @@
       "summary": "记录每条已入池数据流配置的环形保留槽位数量。",
       "description": "决定各数据流在共享内存环形缓冲中同时保留的历史段数量，直接界定合法借用窗口的范围。"
     },
+    "gherkin": {
+      "version": "sha256:563e16da30c9f87f",
+      "gherkin": {
+        "feature": "HPC 指标与零拷贝列式段引擎（uta_hpcEngine）",
+        "narrative": "校验并注册只读列式段池的物理布局指纹与环槽数，单调推进段序号，在借用时核验布局一致与保留窗口，且仅装载纯观察零效应指标图。",
+        "background": [
+          {
+            "keyword": "Given",
+            "text": "HPC 引擎维护已入池流的布局指纹表、环槽数表、最新段序号表与已装载指标集合"
+          }
+        ],
+        "rules": [
+          {
+            "id": "register-pooled-stream",
+            "title": "流规格通过物理段池校验才注册布局指纹与环槽数，不合规则原样返回拒绝原因",
+            "description": "防止非扁平列、未对齐或环槽不足的流进入零拷贝共享段池。",
+            "sourceKeys": [
+              "inv:state",
+              "op:registerPooledStream"
+            ],
+            "scenarios": [
+              {
+                "id": "register-valid-stream",
+                "title": "合规扁平列段规格注册成功并锁定布局指纹",
+                "kind": "behavior",
+                "tags": [
+                  "段池注册"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "观察流 sk 尚未入池，且其模式与段规格满足全扁平、对齐与环槽容量校验"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "向 HPC 引擎注册该段池"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回「符合段池条件」，记录派生出的结构化布局指纹与环槽数"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:registerPooledStream"
+                ]
+              },
+              {
+                "id": "register-reject-bad-spec",
+                "title": "非扁平列或未对齐规格被拒绝且不污染引擎状态",
+                "kind": "behavior",
+                "tags": [
+                  "准入拦截"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "流规格包含堆引用列、未对齐布局或环槽不足"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试向 HPC 引擎注册该段池"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回具体拒绝原因，布局指纹表与环槽表保持不变"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:registerPooledStream"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "publish-and-borrow-segment",
+            "title": "段序号严格单调递增，借用段时同时校验布局指纹与环形保留窗口",
+            "description": "杜绝读取方按错误内存布局解包，也防止滞后的慢读取方越过环形窗口读取已被覆盖的历史段。",
+            "sourceKeys": [
+              "op:publishSegment",
+              "op:borrowSegment",
+              "type:BorrowVerdict"
+            ],
+            "scenarios": [
+              {
+                "id": "publish-monotonic-only",
+                "title": "只允许为已入池流发布严格递增的新段序号",
+                "kind": "refusal",
+                "tags": [
+                  "单调段序"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "已入池流 sk 当前最新段序号为 N"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试发布小于或等于 N 的段序号，或向未入池流发布段"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被契约拒绝，保证段序严格单调递增"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:publishSegment"
+                ]
+              },
+              {
+                "id": "borrow-three-verdicts",
+                "title": "段借用精确区分「布局不匹配」「超出保留期」与「借用成功」",
+                "kind": "behavior",
+                "tags": [
+                  "零拷贝借用"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "已入池流 sk 已登记布局指纹 F、环槽数 R 及最新段序号 H"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "读取方携带预期布局指纹与目标段序号请求借用"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "预期指纹不等于 F 时返回「布局不匹配」"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "指纹匹配但尚未发布段或目标段序号已滑出环窗时返回「超出保留期」"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "指纹匹配且目标段落在环窗内时返回「借用成功」"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:borrowSegment"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "pure-obs-indicator-loading",
+            "title": "装载指标必须通过五折加零效应门禁，夹带效应的指标一律拒载",
+            "description": "一级/二级行情指标只能留在纯观察宇宙内计算，不允许在指标内偷藏副作用。",
+            "sourceKeys": [
+              "op:loadIndicator"
+            ],
+            "scenarios": [
+              {
+                "id": "load-pure-vs-effectful-indicator",
+                "title": "纯观察指标成功登记，含副作用或静态缺陷的指标原样拒载",
+                "kind": "behavior",
+                "tags": [
+                  "指标门禁"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "指标标识尚未占用，提交一份组合子指标规格"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "向 HPC 引擎装载该指标"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "通过纯观察指标五折校验时返回「校验通过」并登记指标"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "若夹带任意效应节点或违反静态折叠，则返回具体失败原因且已装载指标集合不变"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:loadIndicator"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
     "inv:state": {
       "version": "sha256:d7b2e6351b24ce4a",
       "title": "段池登记与段序号归属不变量",

@@ -21,6 +21,203 @@
       "summary": "记录每个已注册订阅所绑定的目标只读数据流。",
       "description": "建立订阅标识到只读数据流键的绑定关系，明确该订阅从哪一条观察流接收事件。"
     },
+    "gherkin": {
+      "version": "sha256:f6dbc45b47a4b04f",
+      "gherkin": {
+        "feature": "事件订阅与缺口调度器（uta_hub_subscriptionDispatcher）",
+        "narrative": "管理下游对观察流的事件订阅游标：落后于保留期裁剪时显式发出投递缺口信号并阻断订阅，必须经显式缺口确认后才允许恢复投递。",
+        "background": [
+          {
+            "keyword": "Given",
+            "text": "订阅调度器维护订阅归属流表、消费游标表与缺口阻断订阅集合"
+          }
+        ],
+        "rules": [
+          {
+            "id": "subscribe-unique",
+            "title": "每条订阅标识唯一绑定一条目标观察流",
+            "description": "所有消费游标与缺口阻断记录都必须属于已登记的有效订阅。",
+            "sourceKeys": [
+              "inv:state",
+              "op:subscribe"
+            ],
+            "scenarios": [
+              {
+                "id": "subscribe-new-and-reject-dup",
+                "title": "新订阅成功绑定目标流，重复使用同一订阅标识被拒绝",
+                "kind": "behavior",
+                "tags": [
+                  "订阅登记"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "订阅标识 sub1 尚未登记"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "将 sub1 订阅到观察流 sk1"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "建立 sub1 到 sk1 的流绑定；若随后以同一 sub1 再次订阅则被契约拒绝"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:subscribe"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "deliver-or-gap-blocking",
+            "title": "位点在保留期内正常推进游标；落于保留期之后立即发缺口并阻断订阅",
+            "description": "绝不静默跳过被裁剪的观察数据；处于缺口阻断态的订阅拒绝任何继续投递。",
+            "sourceKeys": [
+              "op:deliverOrGap",
+              "type:GapSignal"
+            ],
+            "scenarios": [
+              {
+                "id": "deliver-normal",
+                "title": "目标位点未落后于保留期时正常投递并推进游标",
+                "kind": "behavior",
+                "tags": [
+                  "正常投递"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "订阅 sub1 已登记且未处于缺口阻断状态，待投递位点 pos 未被裁剪"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "向 sub1 分发位点 pos"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回「已投递」，游标推进到 pos 且不触发阻断"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:deliverOrGap"
+                ]
+              },
+              {
+                "id": "deliver-hits-gap",
+                "title": "目标位点已被保留期裁剪时发出投递缺口信号并阻断该订阅",
+                "kind": "behavior",
+                "tags": [
+                  "缺口阻断"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "订阅 sub1 已登记且未阻断，但待投递位点已落后于日志保留期"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试向 sub1 分发该位点"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回「投递缺口」，将 sub1 置入缺口阻断集合且游标保持不变"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:deliverOrGap"
+                ]
+              },
+              {
+                "id": "blocked-sub-rejects-delivery",
+                "title": "处于缺口阻断态的订阅拒绝新的投递调用",
+                "kind": "refusal",
+                "tags": [
+                  "阻断保护"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "订阅 sub1 已因投递缺口进入阻断状态，尚未确认缺口"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试直接向 sub1 继续投递新位点"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被契约拒绝，强制先显式确认缺口"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:deliverOrGap"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ack-gap-recovers-cursor",
+            "title": "显式确认缺口后解除阻断并将游标定位到恢复位点",
+            "description": "只有真正处于缺口阻断状态的订阅才能执行缺口确认，杜绝无故重置正常订阅游标。",
+            "sourceKeys": [
+              "op:ackGap"
+            ],
+            "scenarios": [
+              {
+                "id": "ack-gap-unblocks",
+                "title": "对缺口阻断的订阅确认缺口后解除阻断并更新恢复游标",
+                "kind": "behavior",
+                "tags": [
+                  "缺口自愈"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "订阅 sub1 正处于缺口阻断集合中"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "携带有效恢复位点 resumePos 显式确认缺口"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "sub1 移出缺口阻断集合，消费游标更新为 resumePos，后续可恢复正常投递"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:ackGap"
+                ]
+              },
+              {
+                "id": "ack-gap-rejects-unblocked",
+                "title": "未处于缺口阻断状态的订阅调用缺口确认被拒绝",
+                "kind": "refusal",
+                "tags": [
+                  "防误重置"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "订阅 sub1 当前并未处于缺口阻断状态"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试调用缺口确认接口"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被契约拒绝，防止任意篡改正常订阅游标"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:ackGap"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
     "inv:state": {
       "version": "sha256:c6e6fa460a2f9a7f",
       "title": "游标与阻塞集隶属已注册订阅",

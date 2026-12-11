@@ -220,6 +220,305 @@
       "description": "上游观察源将行情流、信号流（扁平数值列）或含堆引用列的非法流模式发布到接入治理表，为后续中枢查询模式、校验段池资格与构建编译环境提供权威元数据。",
       "section": "上游列模式发布与观察写入"
     },
+    "gherkin": {
+      "version": "sha256:276122da9c3315cf",
+      "gherkin": {
+        "feature": "组合子五折门禁、列式段扇出、负差分隔离与异步时点注入（combinator_and_injection）",
+        "narrative": "端到端验证 AI 组合子程序与纯观察指标在五重静态校验、零拷贝列式段扇出淘汰、负差分撤回、日志缺口恢复、效应延迟注册、无时钟定时/AI 异步回调及宿主崩溃重启交错下的全部底线。",
+        "background": [
+          {
+            "keyword": "Given",
+            "text": "参与协作方包括：上游观察源、中枢引擎、列式段扇出读取方、盯盘程序宿主（可崩溃重启）、定时注入器、AI 异步回复器与宿主崩溃环境"
+          },
+          {
+            "keyword": "And",
+            "text": "持久化状态由接入注册表、观察日志、HPC 引擎、订阅调度器、效应网关与程序运行时六个契约盒子共同守卫"
+          }
+        ],
+        "rules": [
+          {
+            "id": "static-folds-and-stream-auth",
+            "title": "五折门禁只装载合法程序与零效应指标，订阅流与入网效应严格受静态白名单锁死",
+            "description": "含环境墙钟、跨宇宙回边的程序及夹带效应的指标全部拒载，运行期无越权流订阅、无未声明效应、停机零残留。",
+            "sourceKeys": [
+              "property:authorizedStreamsMatchFoldSlots",
+              "property:validRegisteredEffects",
+              "target:witnessFiveFoldsRejectUnsafeAndLoadValid"
+            ],
+            "scenarios": [
+              {
+                "id": "five-folds-filter-programs-and-indicators",
+                "title": "合法双槽位盯盘程序与纯观察指标装载成功，三类非法图全部拦在运行期之外",
+                "kind": "witness",
+                "tags": [
+                  "五折门禁",
+                  "边界锁死"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "上游已发布行情与信号流的扁平列模式且行情列式段池已注册就绪"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢依次对候选程序（合法双槽位、含环境墙钟、跨宇宙回边）与候选指标（纯观察、夹带写意图）执行静态折叠装载"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "仅合法双槽位程序与纯观察指标成功装载，并精确推导出允许流与效应白名单"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "含墙钟程序、跨宇宙回边程序与带效应指标全部被拒载，永不进入运行态"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessFiveFoldsRejectUnsafeAndLoadValid",
+                  "action:hubLoadProgram",
+                  "action:hubLoadIndicator"
+                ],
+                "traceTarget": "witnessFiveFoldsRejectUnsafeAndLoadValid"
+              }
+            ]
+          },
+          {
+            "id": "hpc-pool-fanout-and-ring-eviction",
+            "title": "非扁平堆引用流绝不入池，扇出借用严守布局指纹与环形保留窗口",
+            "description": "所有入池流必与上游列模式一致且先于依赖程序就绪，错误布局读取与落后慢读取方均被精确拒绝。",
+            "sourceKeys": [
+              "property:hpcPoolLayoutAndRetentionSound",
+              "target:witnessPooledFanoutAndRingEviction"
+            ],
+            "scenarios": [
+              {
+                "id": "pooled-fanout-and-eviction",
+                "title": "扁平流入池而堆引用流被拒，扇出借用覆盖成功、布局失配与慢读滑出环窗淘汰",
+                "kind": "witness",
+                "tags": [
+                  "零拷贝扇出",
+                  "环窗淘汰"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "上游分别发布了扁平数值行情流与含堆引用列的非法流模式"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢注册段池并依次发布列式段推进长度为 2 的环形保留窗口"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "快读取方、错误布局读取方与滞后的慢读取方并发发起段借用请求"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "堆引用流在注册阶段即被拒绝，错误布局读取方被拒为「布局不匹配」"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "快读取方正常零拷贝借用，滞留在第 1 段的慢读取方随段序推进被判定为「超出保留期」"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessPooledFanoutAndRingEviction",
+                  "action:hubRegisterPool",
+                  "action:hpcBorrowSegment"
+                ],
+                "traceTarget": "witnessPooledFanoutAndRingEviction"
+              }
+            ]
+          },
+          {
+            "id": "minus-delta-confined-and-gap-blocks",
+            "title": "负差分撤回绝不逆转已入网效应；未确认投递缺口严格阻断新观察推进",
+            "description": "观察侧撤回仅静默更新检查点；落后于裁剪的订阅必须经显式缺口确认跳过裁剪段后才能恢复消费。",
+            "sourceKeys": [
+              "property:minusDeltaNeverReversesEffects",
+              "property:noAdvanceAcrossDeliveryGap",
+              "target:witnessMinusDeltaDoesNotUndoEffect",
+              "target:witnessDeliveryGapBlocksAndRecovers"
+            ],
+            "scenarios": [
+              {
+                "id": "minus-does-not-undo-effect",
+                "title": "正向观察驱动效应入网并提交检查点后，原观察遭负差分撤回而已入网效应保持完整",
+                "kind": "witness",
+                "tags": [
+                  "双宇宙隔离"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "一条正向观察已被宿主消费、触发效应入网网关并持久化提交了检查点"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "上游事后对该正向观察追加负差分撤回增量"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "效应网关中已接纳的请求与检查点记录不可逆保留，负差分绝不撤销或伪造任何效应"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessMinusDeltaDoesNotUndoEffect",
+                  "action:upstreamAppendMinus",
+                  "action:hostConsumeObs"
+                ],
+                "traceTarget": "witnessMinusDeltaDoesNotUndoEffect"
+              },
+              {
+                "id": "delivery-gap-blocks-and-recovers",
+                "title": "未读观察遭保留期裁剪触发投递缺口阻断，经显式确认缺口后恢复消费与落点",
+                "kind": "witness",
+                "tags": [
+                  "缺口自愈"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "某条订阅尚未消费的观察位点已被上游保留期裁剪回收"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢分发观察检测到裁剪并发出投递缺口阻断该订阅"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "在缺口被显式确认前，绝不向宿主越过缺口投递任何新观察"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢在当前净有效正向位点显式确认缺口并恢复投递"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "订阅解除阻断，宿主成功消费恢复位点并提交新检查点"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessDeliveryGapBlocksAndRecovers",
+                  "action:hubDispatchObs",
+                  "action:hubAckGap"
+                ],
+                "traceTarget": "witnessDeliveryGapBlocksAndRecovers"
+              }
+            ]
+          },
+          {
+            "id": "async-injection-delay-and-crash-idempotence",
+            "title": "支持无时钟定时与 AI 异步链式注入，处理器延迟注册与宿主崩溃重投均幂等无裂变",
+            "description": "同一程序的同一逻辑检查点在效应网关至多对应唯一请求，彻底杜绝崩溃重投或延迟注册引发重复副作用。",
+            "sourceKeys": [
+              "property:deterministicCheckpointAndSingleResponse",
+              "target:witnessTimerAndReturnToAgentChain",
+              "target:witnessUnhandledEffectRedeliversAfterRegister",
+              "target:witnessCrashAndIdempotentReplay"
+            ],
+            "scenarios": [
+              {
+                "id": "timer-and-ai-chain",
+                "title": "正向观察触发无时钟定时到期，随后链式回交 AI 并收到异步完成回调",
+                "kind": "witness",
+                "tags": [
+                  "异步时点注入",
+                  "组合子链"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "合法双槽位程序已装载并收到一条行情正向观察"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "宿主无时钟求值产出「定时到期」效应请求，定时注入器在任意时点完成该定时"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "中枢将定时完成响应回流宿主，宿主链式产出「回交智能体」请求并由 AI 回复器异步完成"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "整条「观察 → 定时到期 → 回交智能体 → 异步回复」链路无物理墙钟依赖完整跑通"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessTimerAndReturnToAgentChain",
+                  "action:clockInjectExpire",
+                  "action:aiInjectReply"
+                ],
+                "traceTarget": "witnessTimerAndReturnToAgentChain"
+              },
+              {
+                "id": "unhandled-effect-retries-after-register",
+                "title": "写意图处理器晚于请求注册时先退回挂起，处理器上线后重投成功受理并提交检查点",
+                "kind": "witness",
+                "tags": [
+                  "延迟注册恢复"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "程序产出的写意图请求首次提交网关时，写意图处理器尚未注册"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "网关返回「未注册处理」将请求暂存待重投线（不提前落检查点）"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "中枢按需注册写意图处理器上线并重投该请求"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "请求获网关受理入队，随后对应逻辑检查点安全持久化落盘"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessUnhandledEffectRedeliversAfterRegister",
+                  "action:hubSubmitEffect",
+                  "action:hubRetryUnhandled"
+                ],
+                "traceTarget": "witnessUnhandledEffectRedeliversAfterRegister"
+              },
+              {
+                "id": "host-crash-idempotent-replay",
+                "title": "程序宿主崩溃重启后重投同一逻辑检查点，效应网关命中幂等去重零重复副作用",
+                "kind": "witness",
+                "tags": [
+                  "崩溃幂等"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "程序宿主已消费观察并将效应产出送往中枢，但在检查点落盘前发生宿主崩溃重启"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢检测到新代宿主检查点未提交，向新代宿主重投同一观察位点"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "新代宿主确定性求值再次提交同一逻辑检查点的效应请求"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "效应网关精确识别为「重复请求」并幂等去重，同一检查点至多对应唯一效应请求"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessCrashAndIdempotentReplay",
+                  "action:crashHost",
+                  "action:hubRedeliverObs"
+                ],
+                "traceTarget": "witnessCrashAndIdempotentReplay"
+              }
+            ]
+          }
+        ]
+      }
+    },
     "module": {
       "version": "sha256:b29b91ecbd65c1ba",
       "title": "组合子五折门禁、列式段扇出、负差分隔离与异步时点注入",

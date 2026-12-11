@@ -27,6 +27,183 @@
       "summary": "记录每个已装载程序经静态折叠派生出的合法只读数据流集合。",
       "description": "在程序装载通过五折校验时，根据组合子图实际引用的输入槽位与绑定表自动派生，运行期严禁程序越权订阅清单之外的数据流。"
     },
+    "gherkin": {
+      "version": "sha256:2f86654c4280e19d",
+      "gherkin": {
+        "feature": "盯盘程序运行时协调（uta_hub_programRuntime）",
+        "narrative": "通过五折静态校验装载 AI 编写的组合子程序，自动锁定其输入流与效应白名单，并在运行期强制门禁流订阅、检查点单次提交、效应权限与停机冻结。",
+        "background": [
+          {
+            "keyword": "Given",
+            "text": "程序运行时维护每个已装载程序的允许输入流表、允许效应表、已提交检查点集与停机集合"
+          }
+        ],
+        "rules": [
+          {
+            "id": "load-program-five-folds",
+            "title": "装载程序必须通过五折校验，并由静态折叠派生输入流与效应白名单",
+            "description": "绝不信任程序自报的权限清单；只有全部槽位已绑定流且通过五折的程序才获准装载。",
+            "sourceKeys": [
+              "inv:state",
+              "op:loadProgram"
+            ],
+            "scenarios": [
+              {
+                "id": "load-valid-program",
+                "title": "合法组合子程序通过五折并锁定派生的输入流与效应集合",
+                "kind": "behavior",
+                "tags": [
+                  "静态装载"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "程序标识尚未装载，编译环境所需槽位均已绑定实际观察流，且组合子图通过五重静态折叠"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "装载该盯盘程序"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回「校验通过」，写入静态推导出的所需流集合与声明效应集合，并初始化空检查点集"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:loadProgram"
+                ]
+              },
+              {
+                "id": "reject-unsafe-program",
+                "title": "未通过五折（如含墙钟或跨宇宙回边）的程序被拒载且状态不变",
+                "kind": "behavior",
+                "tags": [
+                  "非法程序拦截"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "候选程序存在墙钟节点、跨宇宙回边、字段缺失或窗口越界"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试装载该盯盘程序"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "返回对应折叠失败原因，不登记流、效应或检查点记录"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:loadProgram"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "runtime-permission-gates",
+            "title": "运行期严禁越权订阅流、发出未声明效应或重复提交同一逻辑检查点",
+            "description": "所有订阅授权、效应鉴权与检查点推进均受静态派生白名单与单次检查点约束保护。",
+            "sourceKeys": [
+              "op:authorizeSubscription",
+              "op:emitEffect",
+              "op:advanceCheckpoint"
+            ],
+            "scenarios": [
+              {
+                "id": "authorize-and-emit-whitelist",
+                "title": "仅放行白名单内的流订阅与效应发射，越权请求被契约拒绝",
+                "kind": "refusal",
+                "tags": [
+                  "白名单门禁"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "程序 p 已装载且未停机"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "请求订阅不在静态推导流白名单中的流，或发射不在声明效应白名单中的效应标签"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被契约拒绝，锁死 AI 代码不越过声明边界"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:authorizeSubscription",
+                  "op:emitEffect"
+                ]
+              },
+              {
+                "id": "checkpoint-once-only",
+                "title": "同一逻辑检查点成功提交一次后，禁止重复提交",
+                "kind": "refusal",
+                "tags": [
+                  "检查点唯一"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "程序 p 已装载、未停机，且检查点 cp1 已在已提交集合中"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "再次尝试推进同一检查点 cp1"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被契约拒绝，确保每个逻辑检查点至多落盘一次"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:advanceCheckpoint"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "halt-freezes-program",
+            "title": "程序停机不可逆，停机后禁止任何订阅、检查点推进或效应发射",
+            "description": "停机是程序的永久屏障，彻底阻断后续一切运行期副作用。",
+            "sourceKeys": [
+              "op:haltProgram",
+              "op:authorizeSubscription",
+              "op:advanceCheckpoint",
+              "op:emitEffect"
+            ],
+            "scenarios": [
+              {
+                "id": "halt-blocks-all-actions",
+                "title": "已停机程序发起订阅、落点或效应发射一律被拒绝",
+                "kind": "refusal",
+                "tags": [
+                  "停机冻结"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "已装载程序 p 已被置为停机态"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试为 p 授权流订阅、推进检查点或发射效应"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "全部调用均被契约拒绝"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:haltProgram"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
     "inv:state": {
       "version": "sha256:d4bfe905c1c46c7b",
       "title": "程序权限表同域与停机归属不变量",
