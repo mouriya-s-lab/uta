@@ -549,8 +549,6 @@ module combinator_and_injection {
             supersedes: s.supersedes.put(a.minusPos, a.oldPos),
             liveEpochPos: s.liveEpochPos.union(Set(a.minusPos)),
           }
-        | pinBasis(a) => { ...s, pins: s.pins.put(a.pid, a.basis) }
-        | unpinBasis(a) => { ...s, pins: s.pins.keys().exclude(Set(a.pid)).mapBy(k => s.pins.get(k)) }
         | compactObs(a) => {
             ...s,
             compacted: s.compacted.union(a.targets),
@@ -767,7 +765,7 @@ module combinator_and_injection {
   }
 
   // REQ-1
-  // 闭合裁剪未钉住观察：保留期推进时成对闭合裁剪未钉住观察位点（若已被 <Minus> 撤回则连同撤回位点一并裁剪）。
+  // 闭合裁剪观察：保留期推进时成对闭合裁剪观察位点（若已被 <Minus> 撤回则连同撤回位点一并裁剪）。
   action upstreamCompactObs(pos: Obs::PosId): bool = all {
     pos.in(PLUS_POS_IDS),
     pos.in(obs.liveEpochPos),
@@ -777,7 +775,6 @@ module combinator_and_injection {
     val targets = if (m.in(obs.supersedes.keys())) Set(pos, m) else Set(pos)
     all {
       targets.subseteq(obs.streamOf.keys()),
-      obs.pins.keys().forall(pid => targets.intersect(obs.pins.get(pid)) == Set()),
       hostWiresUnchanged, hpcAndLoadWiresUnchanged, hubDispatchWiresUnchanged,
       hubCommitWiresUnchanged, effectQueuesUnchanged,
       commit(uta_observationStore(Obs::compactObs({ targets: targets }))),

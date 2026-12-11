@@ -57,15 +57,7 @@ model {
 
       effectGateway = component '效应请求路由' {
         #contract
-        description '统一受理下游与程序提交的写意图、审批及运维控制请求，分派至对应处理块并转发执行进展'
-        metadata {
-          group '效应宇宙'
-        }
-      }
-
-      approvalGate = component '审批与放行门' {
-        #contract
-        description '管理写意图修订与审批裁决，核对观察依据与上游在线能力并决定是否放行'
+        description '统一受理下游与程序提交的写意图及运维控制请求，分派至对应处理块并转发执行进展'
         metadata {
           group '效应宇宙'
         }
@@ -107,7 +99,7 @@ model {
 
     effectStore = store '效应日志存储' {
       technology 'Append-only event log'
-      description '持久保存写意图、审批裁决、外部写事实与程序检查点的只追加日志'
+      description '持久保存写意图、外部写事实与程序检查点的只追加日志'
       metadata {
         group '核心中枢'
       }
@@ -140,7 +132,7 @@ model {
 
     codemodeCli = container 'CodeMode CLI' {
       technology 'CLI application'
-      description '按上游在线能力动态生成代码化命令，封装中枢同一套统一接口供下游调用'
+      description '按上游在线能力动态生成代码化命令，封装中枢统一接口供下游调用'
       metadata {
         group '下游接入'
       }
@@ -154,7 +146,7 @@ model {
 
   openalice = system 'OpenAlice' {
     #external
-    description '通过统一接口与事件订阅端点接入 UTA 的 AI 与工作台系统'
+    description '经下游统一入口与事件订阅端点接入 UTA 的外部系统'
   }
 
   autoquant = system 'AutoQuant v3' {
@@ -163,14 +155,13 @@ model {
   }
 
   // L1 系统上下文关系
-  openalice -> uta '调用统一接口查询、提交意图、审批与配置'
+  openalice -> uta '查询数据、提交效应意图与运维配置'
   uta -> openalice '经 MCP（事件驱动注入）与 Webhook 推送事件'
   autoquant -> uta '订阅原始与指标数据源'
   uta -> providers '订阅行情、查询并提交外部写'
 
   // L2 UTA 容器层关系
   openalice -> uta.codemodeCli '经代码化命令调用统一接口'
-  openalice -> uta.hub '直连中枢同一套接口'
   uta.subscriptionGateway -> openalice '经 MCP（事件驱动注入）与 Webhook 推送事件'
   autoquant -> uta.subscriptionGateway '订阅原始与指标数据源'
   uta.upstream -> providers '订阅行情、查询并提交外部写'
@@ -184,7 +175,7 @@ model {
   uta.hpcEngine -> uta.hub '回流基础与衍生指标流'
   uta.hub -> uta.subscriptionGateway '推送订阅事件与指标信号'
   uta.subscriptionGateway -> uta.hub '注册订阅并确认消费进度'
-  uta.codemodeCli -> uta.hub '转发至中枢同一套接口'
+  uta.codemodeCli -> uta.hub '转发至中枢统一接口'
 
   // L3 中枢引擎组件层关系
   uta.upstream -> uta.hub.integrationRegistry '上报会话与能力声明'
@@ -196,11 +187,9 @@ model {
   uta.hub.observationIngress -> uta.observationStore '追加、撤回与裁剪观察'
   uta.hub.subscriptionDispatcher -> uta.observationStore '按进度读取观察流'
   uta.hub.readCoordinator -> uta.observationStore '查询历史与当前观察'
-  uta.hub.approvalGate -> uta.observationStore '核对写意图所依据的观察'
   uta.hub.writeBoundary -> uta.observationStore '读取回报以确认写结果'
 
   uta.hub.effectGateway -> uta.effectStore '读写效应请求与执行进展'
-  uta.hub.approvalGate -> uta.effectStore '记录意图版本与审批裁决'
   uta.hub.writeBoundary -> uta.effectStore '记录外部写尝试与最终结果'
   uta.hub.programRuntime -> uta.effectStore '读写程序检查点与效应进展'
 
@@ -210,28 +199,22 @@ model {
   uta.hpcEngine -> uta.hub.observationIngress '回流基础与衍生指标流'
 
   uta.hub.subscriptionDispatcher -> uta.subscriptionGateway '推送观察与指标信号'
-  uta.hub.effectGateway -> uta.subscriptionGateway '推送审批与执行进展'
+  uta.hub.effectGateway -> uta.subscriptionGateway '推送执行进展'
   uta.subscriptionGateway -> uta.hub.subscriptionDispatcher '注册订阅并确认消费进度'
 
   uta.codemodeCli -> uta.hub.readCoordinator '查询观察与按需读'
   uta.codemodeCli -> uta.hub.integrationRegistry '读取在线能力投影'
-  uta.codemodeCli -> uta.hub.effectGateway '提交意图、审批与控制请求'
-  openalice -> uta.hub.readCoordinator '查询观察与按需读'
-  openalice -> uta.hub.integrationRegistry '读取在线能力投影'
-  openalice -> uta.hub.effectGateway '提交意图、审批与控制请求'
+  uta.codemodeCli -> uta.hub.effectGateway '提交效应意图与控制请求'
 
   uta.hub.subscriptionDispatcher -> uta.hub.programRuntime '分发订阅观察事件'
   uta.hub.programRuntime -> uta.hub.readCoordinator '发起按需只读查询'
   uta.hub.programRuntime -> uta.hub.observationIngress '写入派生观察'
   uta.hub.programRuntime -> uta.hub.effectGateway '提交受控效应请求'
-  uta.hub.effectGateway -> uta.hub.approvalGate '转交写意图与审批操作'
-  uta.hub.effectGateway -> uta.hub.writeBoundary '触发结果核查与人工干预'
+  uta.hub.effectGateway -> uta.hub.writeBoundary '分派外部写意图、核查与撤单放弃'
   uta.hub.effectGateway -> uta.hub.integrationRegistry '应用接入与映射配置'
   uta.hub.effectGateway -> uta.hub.programRuntime '管理盯盘程序装载与启停'
   uta.hub.effectGateway -> uta.hub.observationIngress '应用日志保留策略'
   uta.hub.readCoordinator -> uta.hub.observationIngress '归档按需读得的观察'
-  uta.hub.approvalGate -> uta.hub.integrationRegistry '核查上游在线能力'
-  uta.hub.approvalGate -> uta.hub.writeBoundary '移交获批写意图'
   uta.hub.writeBoundary -> uta.hub.integrationRegistry '核查上游在线能力'
 }
 

@@ -78,56 +78,6 @@ module uta_hpcEngine {
     | borrowSegment({ sk: uta_hub_integrationRegistry::StreamKey, expectedLayout: hpc_segment::LayoutFingerprint, segSeq: int, result: BorrowVerdict })
     | loadIndicator({ ind: IndicatorId, spec: IndicatorSpec, result: combinator_algebra::FoldVerdict })
 }
-module uta_hub_writeBoundary {
-  import envelope_mapping as envelope_mapping
-  type AttemptId = str
-  type LaneKey = str
-  type AdmitRole = | AdmitRole_CancelHead | AdmitRole_Normal
-  type WriteOutcome = | WriteOutcome_Absent | WriteOutcome_Accepted | WriteOutcome_Found | WriteOutcome_NotSent | WriteOutcome_Rejected
-  type AdmitVerdict = | AdmitVerdict_Admitted | AdmitVerdict_LaneBlocked
-  type Boundary = { laneOf: AttemptId -> LaneKey, roleOf: AttemptId -> AdmitRole, cancelTarget: AttemptId -> AttemptId, barriers: Set[AttemptId], outcomes: AttemptId -> WriteOutcome, abandoned: Set[AttemptId] }
-  pure val initial: Boundary = { laneOf: Map(), roleOf: Map(), cancelTarget: Map(), barriers: Set(), outcomes: Map(), abandoned: Set() }
-  type Call =
-    | admitNormal({ a: AttemptId, ln: LaneKey, result: AdmitVerdict })
-    | admitCancelHead({ a: AttemptId, target: AttemptId, result: AdmitVerdict })
-    | recordBarrier({ a: AttemptId, rule: envelope_mapping::EnvelopeRule, draft: envelope_mapping::EnvelopeDraft })
-    | expireUnbarriered({ a: AttemptId })
-    | settleOutcome({ a: AttemptId, out: WriteOutcome })
-    | abandonWaiting({ a: AttemptId })
-}
-module uta_observationStore {
-  import retractable_delta as retractable_delta
-  import uta_hub_integrationRegistry as uta_hub_integrationRegistry
-  type PosId = str
-  type PinId = str
-  type Journal = { streamOf: PosId -> uta_hub_integrationRegistry::StreamKey, epochOf: PosId -> int, signOf: PosId -> retractable_delta::DeltaSign, supersedes: PosId -> PosId, liveEpochPos: Set[PosId], compacted: Set[PosId], pins: PinId -> Set[PosId] }
-  pure val initial: Journal = { streamOf: Map(), epochOf: Map(), signOf: Map(), supersedes: Map(), liveEpochPos: Set(), compacted: Set(), pins: Map() }
-  type Call =
-    | openEpoch({ sk: uta_hub_integrationRegistry::StreamKey, nextEpoch: int, gapPos: PosId })
-    | appendPlus({ sk: uta_hub_integrationRegistry::StreamKey, epoch: int, pos: PosId })
-    | appendMinus({ oldPos: PosId, minusPos: PosId })
-    | pinBasis({ pid: PinId, basis: Set[PosId] })
-    | unpinBasis({ pid: PinId })
-    | compactObs({ targets: Set[PosId] })
-}
-module uta_hub_approvalGate {
-  import envelope_mapping as envelope_mapping
-  import uta_hub_writeBoundary as uta_hub_writeBoundary
-  import uta_observationStore as uta_observationStore
-  type TicketId = str
-  type Ruling = | Ruling_Approved | Ruling_Rejected
-  type CloseReason = | CloseReason_BasisLost | CloseReason_DecisionRejected | CloseReason_Expired | CloseReason_Released | CloseReason_Unsupported | CloseReason_Withdrawn
-  type DecideVerdict = | DecideVerdict_Recorded | DecideVerdict_VersionConflict
-  type Tickets = { latestVer: TicketId -> int, basisOf: TicketId -> Set[uta_observationStore::PosId], envelopeOf: TicketId -> envelope_mapping::EnvelopeDraft, submittedVer: TicketId -> int, approvedVer: TicketId -> int, releasedAttempt: TicketId -> uta_hub_writeBoundary::AttemptId, closedReason: TicketId -> CloseReason }
-  pure val initial: Tickets = { latestVer: Map(), basisOf: Map(), envelopeOf: Map(), submittedVer: Map(), approvedVer: Map(), releasedAttempt: Map(), closedReason: Map() }
-  type Call =
-    | draftTicket({ t: TicketId, basis: Set[uta_observationStore::PosId], draft: envelope_mapping::EnvelopeDraft })
-    | reviseTicket({ t: TicketId, newBasis: Set[uta_observationStore::PosId], newDraft: envelope_mapping::EnvelopeDraft })
-    | submitTicket({ t: TicketId })
-    | decideTicket({ t: TicketId, expectVer: int, rl: Ruling, result: DecideVerdict })
-    | recordRelease({ t: TicketId, att: uta_hub_writeBoundary::AttemptId, draft: envelope_mapping::EnvelopeDraft })
-    | closeTicket({ t: TicketId, reason: CloseReason })
-}
 module uta_hub_effectGateway {
   import combinator_algebra as combinator_algebra
   type ReqId = str
@@ -155,6 +105,18 @@ module uta_hub_programRuntime {
     | emitEffect({ p: ProgramId, ek: combinator_algebra::EffectTag })
     | haltProgram({ p: ProgramId })
 }
+module uta_observationStore {
+  import retractable_delta as retractable_delta
+  import uta_hub_integrationRegistry as uta_hub_integrationRegistry
+  type PosId = str
+  type Journal = { streamOf: PosId -> uta_hub_integrationRegistry::StreamKey, epochOf: PosId -> int, signOf: PosId -> retractable_delta::DeltaSign, supersedes: PosId -> PosId, liveEpochPos: Set[PosId], compacted: Set[PosId] }
+  pure val initial: Journal = { streamOf: Map(), epochOf: Map(), signOf: Map(), supersedes: Map(), liveEpochPos: Set(), compacted: Set() }
+  type Call =
+    | openEpoch({ sk: uta_hub_integrationRegistry::StreamKey, nextEpoch: int, gapPos: PosId })
+    | appendPlus({ sk: uta_hub_integrationRegistry::StreamKey, epoch: int, pos: PosId })
+    | appendMinus({ oldPos: PosId, minusPos: PosId })
+    | compactObs({ targets: Set[PosId] })
+}
 module uta_hub_subscriptionDispatcher {
   import uta_hub_integrationRegistry as uta_hub_integrationRegistry
   import uta_observationStore as uta_observationStore
@@ -167,9 +129,25 @@ module uta_hub_subscriptionDispatcher {
     | deliverOrGap({ sub: SubId, pos: uta_observationStore::PosId, behindRetention: bool, result: GapSignal })
     | ackGap({ sub: SubId, resumePos: uta_observationStore::PosId })
 }
+module uta_hub_writeBoundary {
+  import envelope_mapping as envelope_mapping
+  type AttemptId = str
+  type LaneKey = str
+  type AdmitRole = | AdmitRole_CancelHead | AdmitRole_Normal
+  type WriteOutcome = | WriteOutcome_Absent | WriteOutcome_Accepted | WriteOutcome_Found | WriteOutcome_NotSent | WriteOutcome_Rejected
+  type AdmitVerdict = | AdmitVerdict_Admitted | AdmitVerdict_LaneBlocked
+  type Boundary = { laneOf: AttemptId -> LaneKey, roleOf: AttemptId -> AdmitRole, cancelTarget: AttemptId -> AttemptId, barriers: Set[AttemptId], outcomes: AttemptId -> WriteOutcome, abandoned: Set[AttemptId] }
+  pure val initial: Boundary = { laneOf: Map(), roleOf: Map(), cancelTarget: Map(), barriers: Set(), outcomes: Map(), abandoned: Set() }
+  type Call =
+    | admitNormal({ a: AttemptId, ln: LaneKey, result: AdmitVerdict })
+    | admitCancelHead({ a: AttemptId, target: AttemptId, result: AdmitVerdict })
+    | recordBarrier({ a: AttemptId, rule: envelope_mapping::EnvelopeRule, draft: envelope_mapping::EnvelopeDraft })
+    | expireUnbarriered({ a: AttemptId })
+    | settleOutcome({ a: AttemptId, out: WriteOutcome })
+    | abandonWaiting({ a: AttemptId })
+}
 module contract {
   import uta_hpcEngine as uta_hpcEngine
-  import uta_hub_approvalGate as uta_hub_approvalGate
   import uta_hub_effectGateway as uta_hub_effectGateway
   import uta_hub_integrationRegistry as uta_hub_integrationRegistry
   import uta_hub_programRuntime as uta_hub_programRuntime
@@ -179,7 +157,6 @@ module contract {
   type Call =
     | NoCall
     | uta_hpcEngine(uta_hpcEngine::Call)
-    | uta_hub_approvalGate(uta_hub_approvalGate::Call)
     | uta_hub_effectGateway(uta_hub_effectGateway::Call)
     | uta_hub_integrationRegistry(uta_hub_integrationRegistry::Call)
     | uta_hub_programRuntime(uta_hub_programRuntime::Call)
