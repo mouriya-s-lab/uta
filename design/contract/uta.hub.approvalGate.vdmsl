@@ -1,4 +1,4 @@
--- 执行断点与放行门契约盒子：仅提供写意图进入外部写边界前的执行断点（版本修订、观察依据与信封草稿绑定、接收外部系统裁决并锁死放行草稿一致），不实现外部审批系统本身；端口间先后由 design/behavior 持有。
+-- 执行断点与放行门契约模块：仅提供写意图进入外部写边界前的执行断点（版本修订、观察依据与信封草稿绑定、接收外部系统裁决并锁死放行草稿一致），不实现外部审批系统本身；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-2
 module uta_hub_approvalGate
@@ -23,9 +23,12 @@ definitions
 types
   TicketId = token;
   Ruling = <Approved> | <Rejected>;
+  -- 单据关闭原因：Withdrawn=提交方主动撤回，DecisionRejected=外部裁决拒绝，Expired=等待超时作废，Unsupported=上游在线不支持，BasisLost=观察依据失效，Released=已放行进入写边界
   CloseReason = <Withdrawn> | <DecisionRejected> | <Expired> | <Unsupported> | <BasisLost> | <Released>;
-  DecideVerdict = <Recorded> | <VersionConflict>;
+  -- 裁决回传判定：Recorded=版本匹配并已记账，VersionConflict=版本失配或未送审，TicketClosed=单据已关闭拒收迟到裁决
+  DecideVerdict = <Recorded> | <VersionConflict> | <TicketClosed>;
 
+-- 执行断点单据的修订版本、观察依据、信封草稿、送审/获批版本、已放行尝试与关闭原因。
 state Tickets of
   latestVer       : map TicketId to nat1
   basisOf         : map TicketId to (set of uta_observationStore`PosId)
@@ -42,9 +45,14 @@ inv mk_Tickets(lv, bo, env, sv, av, ra, cr) ==
   (forall t in set dom sv & sv(t) = lv(t)) and
   dom av subset dom lv and
   (forall t in set dom av & av(t) = lv(t)) and
+  dom sv inter dom av = {} and
   dom ra subset dom av and
+  (forall t1, t2 in set dom ra & ra(t1) = ra(t2) => t1 = t2) and
   dom cr subset dom lv and
-  (forall t in set dom ra & t in set dom cr and cr(t) = <Released>)
+  dom sv inter dom cr = {} and
+  (forall t in set dom ra & t in set dom cr and cr(t) = <Released>) and
+  (forall t in set dom cr & cr(t) = <Released> => t in set dom ra) and
+  (forall t in set dom cr & cr(t) = <DecisionRejected> => t not in set dom av)
 init s == s = mk_Tickets({|->}, {|->}, {|->}, {|->}, {|->}, {|->}, {|->})
 end
 
@@ -86,8 +94,14 @@ operations
   decideTicket(t : TicketId, expectVer : nat1, rl : Ruling) r : DecideVerdict
   ext rd latestVer
       wr submittedVer, approvedVer, closedReason
-  pre t in set dom latestVer and t not in set dom closedReason
-  post (t in set dom submittedVer~ and
+  pre t in set dom latestVer
+  post (t in set dom closedReason~ and
+        r = <TicketClosed> and
+        submittedVer = submittedVer~ and
+        approvedVer = approvedVer~ and
+        closedReason = closedReason~) or
+       (t not in set dom closedReason~ and
+        t in set dom submittedVer~ and
         submittedVer~(t) = expectVer and
         t not in set dom approvedVer~ and
         rl = <Approved> and
@@ -95,7 +109,8 @@ operations
         submittedVer = {t} <-: submittedVer~ and
         approvedVer = approvedVer~ munion {t |-> expectVer} and
         closedReason = closedReason~) or
-       (t in set dom submittedVer~ and
+       (t not in set dom closedReason~ and
+        t in set dom submittedVer~ and
         submittedVer~(t) = expectVer and
         t not in set dom approvedVer~ and
         rl = <Rejected> and
@@ -103,7 +118,8 @@ operations
         submittedVer = {t} <-: submittedVer~ and
         approvedVer = approvedVer~ and
         closedReason = closedReason~ munion {t |-> <DecisionRejected>}) or
-       ((t not in set dom submittedVer~ or
+       (t not in set dom closedReason~ and
+        (t not in set dom submittedVer~ or
          submittedVer~(t) <> expectVer or
          t in set dom approvedVer~) and
         r = <VersionConflict> and
@@ -119,6 +135,7 @@ operations
   pre t in set dom approvedVer and
       t not in set dom closedReason and
       t not in set dom releasedAttempt and
+      att not in set rng releasedAttempt and
       t in set dom envelopeOf and
       draft = envelopeOf(t)
   post releasedAttempt = releasedAttempt~ munion {t |-> att} and

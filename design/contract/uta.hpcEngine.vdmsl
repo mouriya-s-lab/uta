@@ -1,4 +1,4 @@
--- HPC 指标引擎契约盒子：按只读列式段物理规格登记结构化布局指纹与环形窗口、推进单调段序号、门禁段借用并装载纯观察指标图；端口间先后由 design/behavior 持有。
+-- HPC 指标引擎契约模块：按只读列式段规格登记结构化布局指纹与环形窗口、从 1 起步连续推进段序号、门禁段借用并装载纯观察指标图；CompileEnv 由中枢按注册表组装，端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-3
 module uta_hpcEngine
@@ -27,8 +27,8 @@ exports
     IndicatorId; struct BorrowVerdict; struct IndicatorSpec
   operations
     registerPooledStream : uta_hub_integrationRegistry`StreamKey * StreamSchema * SegmentSpec ==> PoolCheck;
-    publishSegment : uta_hub_integrationRegistry`StreamKey * nat ==> ();
-    borrowSegment : uta_hub_integrationRegistry`StreamKey * LayoutFingerprint * nat ==> BorrowVerdict;
+    publishSegment : uta_hub_integrationRegistry`StreamKey * nat1 ==> ();
+    borrowSegment : uta_hub_integrationRegistry`StreamKey * LayoutFingerprint * nat1 ==> BorrowVerdict;
     loadIndicator : IndicatorId * IndicatorSpec ==> FoldVerdict
 definitions
 types
@@ -39,10 +39,11 @@ types
     root : nat
     env  : CompileEnv;
 
+-- 已注册零拷贝列式段池的布局指纹、环形槽容量、最新段头序号与已装载纯观察指标集合。
 state Engine of
   layoutOf    : map uta_hub_integrationRegistry`StreamKey to LayoutFingerprint
   ringSlotsOf : map uta_hub_integrationRegistry`StreamKey to nat1
-  headSeg     : map uta_hub_integrationRegistry`StreamKey to nat
+  headSeg     : map uta_hub_integrationRegistry`StreamKey to nat1
   indicators  : set of IndicatorId
 inv mk_Engine(lo, rs, hs, -) ==
   dom lo = dom rs and
@@ -67,16 +68,17 @@ operations
           ringSlotsOf = ringSlotsOf~);
 
   -- REQ-3
-  publishSegment(sk : uta_hub_integrationRegistry`StreamKey, segSeq : nat)
+  publishSegment(sk : uta_hub_integrationRegistry`StreamKey, segSeq : nat1)
   ext rd layoutOf
       wr headSeg
   pre sk in set dom layoutOf and
-      (sk in set dom headSeg => segSeq > headSeg(sk))
+      ((sk not in set dom headSeg and segSeq = 1) or
+       (sk in set dom headSeg and segSeq = headSeg(sk) + 1))
   post headSeg = headSeg~ ++ {sk |-> segSeq};
 
   -- REQ-1
   -- REQ-3
-  borrowSegment(sk : uta_hub_integrationRegistry`StreamKey, expectedLayout : LayoutFingerprint, segSeq : nat) r : BorrowVerdict
+  borrowSegment(sk : uta_hub_integrationRegistry`StreamKey, expectedLayout : LayoutFingerprint, segSeq : nat1) r : BorrowVerdict
   ext rd layoutOf, ringSlotsOf, headSeg
   pre sk in set dom layoutOf
   post (sk in set dom layoutOf and expectedLayout <> layoutOf(sk) =>

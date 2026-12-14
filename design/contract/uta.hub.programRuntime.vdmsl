@@ -1,4 +1,4 @@
--- 盯盘程序协调契约盒子：以组合子五折静态校验装载程序规格并派生流绑定与效应集，门禁流订阅、效应发出、检查点推进与停机；端口间先后由 design/behavior 持有。
+-- 盯盘程序协调契约模块：以组合子五折静态校验装载程序规格并派生流绑定与效应集，门禁流订阅、效应发出、检查点推进与停机；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-3
 -- REQ-5
@@ -31,15 +31,14 @@ definitions
 types
   ProgramId = token;
   Checkpoint = token;
-  -- REQ-1
-  -- REQ-3
-  -- REQ-5
+  -- 程序装载规格：输入槽位到只读流绑定、组合子图、根节点与静态编译环境
   ProgramSpec ::
     bindings : map nat to uta_hub_integrationRegistry`StreamKey
     expr     : CombExpr
     root     : nat
     env      : CompileEnv;
 
+-- 已装载盯盘程序的授权观察流、声明效应集合、已推进检查点及已停机程序集合。
 state Programs of
   streamsOf   : map ProgramId to (set of uta_hub_integrationRegistry`StreamKey)
   effectsOf   : map ProgramId to (set of EffectTag)
