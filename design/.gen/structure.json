@@ -272,27 +272,27 @@
     {
       "source": "openalice",
       "target": "uta",
-      "title": "经自动生成接口查询、提交意图、回传断点裁决与配置"
+      "title": "发起市场查询、交易意图与策略控制指令"
     },
     {
       "source": "openalice",
       "target": "uta.codemodeCli",
-      "title": "经自动生成的统一接口调用"
+      "title": "发起数据查询、交易意图与控制指令"
     },
     {
       "source": "uta",
       "target": "openalice",
-      "title": "经 MCP（事件驱动注入）与 Webhook 推送事件"
+      "title": "推送行情指标信号与执行进展事件"
     },
     {
       "source": "uta",
       "target": "providers",
-      "title": "订阅行情、查询并提交外部写"
+      "title": "订阅行情、按需查询账户数据并提交外部交易写请求"
     },
     {
       "source": "uta.codemodeCli",
       "target": "uta.hub",
-      "title": "转发至中枢统一接口"
+      "title": "读取在线能力并提交查询与受控请求"
     },
     {
       "source": "uta.codemodeCli",
@@ -302,12 +302,12 @@
     {
       "source": "uta.codemodeCli",
       "target": "uta.hub.integrationRegistry",
-      "title": "读取在线能力投影"
+      "title": "读取在线能力"
     },
     {
       "source": "uta.codemodeCli",
       "target": "uta.hub.readCoordinator",
-      "title": "查询观察与按需读"
+      "title": "发起观察与按需只读查询"
     },
     {
       "source": "uta.hpcEngine",
@@ -322,7 +322,7 @@
     {
       "source": "uta.hub",
       "target": "uta.effectStore",
-      "title": "读写效应事实与程序检查点"
+      "title": "读写效应事实、订阅进度与程序检查点"
     },
     {
       "source": "uta.hub",
@@ -342,12 +342,12 @@
     {
       "source": "uta.hub",
       "target": "uta.subscriptionGateway",
-      "title": "推送订阅事件与指标信号"
+      "title": "推送订阅事件、指标信号与执行进展"
     },
     {
       "source": "uta.hub",
       "target": "uta.upstream",
-      "title": "下发配置、查询、外部写与核查"
+      "title": "下发接入配置、发起查询并提交外部写请求与结果核查"
     },
     {
       "source": "uta.hub.approvalGate",
@@ -392,12 +392,12 @@
     {
       "source": "uta.hub.effectGateway",
       "target": "uta.hub.programRuntime",
-      "title": "管理盯盘程序装载与启停"
+      "title": "管理盯盘程序与指标算子装载及启停"
     },
     {
       "source": "uta.hub.effectGateway",
       "target": "uta.hub.writeBoundary",
-      "title": "触发结果核查与撤单放弃"
+      "title": "触发结果核查、撤单与放弃等待"
     },
     {
       "source": "uta.hub.effectGateway",
@@ -461,6 +461,11 @@
     },
     {
       "source": "uta.hub.subscriptionDispatcher",
+      "target": "uta.effectStore",
+      "title": "持久化订阅关系与消费进度"
+    },
+    {
+      "source": "uta.hub.subscriptionDispatcher",
       "target": "uta.hpcEngine",
       "title": "分发观察数据供指标计算"
     },
@@ -502,7 +507,7 @@
     {
       "source": "uta.subscriptionGateway",
       "target": "openalice",
-      "title": "经 MCP（事件驱动注入）与 Webhook 推送事件"
+      "title": "经 MCP 与 Webhook 推送行情信号与执行进展"
     },
     {
       "source": "uta.subscriptionGateway",
@@ -517,7 +522,7 @@
     {
       "source": "uta.upstream",
       "target": "providers",
-      "title": "订阅行情、查询并提交外部写"
+      "title": "订阅行情、按需查询账户数据并提交外部交易写请求"
     },
     {
       "source": "uta.upstream",
@@ -532,7 +537,7 @@
     {
       "source": "uta.upstream",
       "target": "uta.hub.observationIngress",
-      "title": "推送只读数据源与回报观察"
+      "title": "推送只读数据源与执行回报"
     }
   ],
   "views": [

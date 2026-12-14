@@ -1,0 +1,481 @@
+{
+  "schema": 1,
+  "carrier": "quint",
+  "module": "observation_gap_and_retraction",
+  "items": {
+    "action:crashHost": {
+      "version": "sha256:a5d75c39cfaa7762",
+      "title": "程序宿主崩溃重启",
+      "summary": "递增宿主运行代次并清空宿主进程内观察线，保留中枢与跨进程在途线。",
+      "description": "模拟隔离程序宿主进程崩溃重启：运行代次加一、进程内未消费观察清空，保留全部契约状态与已发出的跨进程在途消息。",
+      "section": "宿主崩溃扰动"
+    },
+    "action:hostConsumeObs": {
+      "version": "sha256:384a0a1bdad2eb9d",
+      "title": "宿主消费观察事件",
+      "summary": "正向观察确定性产出带运行代次的写意图请求，负差分仅生成无效应静默检查点。",
+      "description": "隔离宿主消费输入线观察事件：正向观察确定性产出写意图请求，负差分撤回仅生成无效应检查点，结果送入跨进程在途线。",
+      "section": "宿主求值与中枢收束"
+    },
+    "action:hubAckGap": {
+      "version": "sha256:b8ded5f0484077b8",
+      "title": "确认投递缺口并向前恢复消费",
+      "summary": "跳过已裁剪前缀，在严格位于当前游标与已裁剪前缀之后的净有效活跃正向位点恢复消费。",
+      "description": "选取严格晚于当前游标与全部已裁剪前缀的净有效未裁剪正向观察位点调用缺口确认端口，解除阻断并向宿主投递恢复位点。",
+      "section": "中枢初始化与订阅调度"
+    },
+    "action:hubCommitCheckpoint": {
+      "version": "sha256:956318d0b9ad9c82",
+      "title": "提交效应关联检查点",
+      "summary": "在关联效应完成网关受理或幂等去重后持久化推进程序检查点。",
+      "description": "消费待落点线凭据并调用推进检查点端口，将逻辑检查点永久记入程序已提交集合。",
+      "section": "宿主求值与中枢收束"
+    },
+    "action:hubCommitSilent": {
+      "version": "sha256:958beaea7019a98f",
+      "title": "提交无效应静默检查点",
+      "summary": "当前代宿主的已投递负差分观察仍匹配未阻断当前游标时直接推进检查点而不触碰效应网关。",
+      "description": "消费宿主发来的无效应负差分产出，在位点仍匹配未阻断游标且检查点未落盘时直接持久化推进检查点。",
+      "section": "宿主求值与中枢收束"
+    },
+    "action:hubDispatchObs": {
+      "version": "sha256:0923e3188a1cc34f",
+      "title": "按单调游标分发观察或缺口信号",
+      "summary": "按单调游标推进下一流序正向位点（已裁剪触发 DeliveryGap 阻断），或为当前已提交正向位点投递同序负差分撤回。",
+      "description": "在上一游标检查点已提交且订阅未被缺口阻断时按单调流序推进：下一有效或已裁剪正向位点未裁剪则推进游标投递宿主、已裁剪则触发投递缺口阻断订阅；亦可在同序正向位点已落盘后投递其负差分撤回。",
+      "section": "中枢初始化与订阅调度"
+    },
+    "action:hubDropObsoleteOutput": {
+      "version": "sha256:92197bf618ee16bb",
+      "title": "丢弃跨缺口或已落点过时在途产出",
+      "summary": "产出源自已退出旧代宿主、位点因缺口阻断或游标前移失效、或检查点已落盘时在边界丢弃。",
+      "description": "在边界清理不再匹配未阻断当前游标或对应检查点已落盘的过时跨进程在途产出。",
+      "section": "宿主求值与中枢收束"
+    },
+    "action:hubLoadProgram": {
+      "version": "sha256:386a10d824e2c994",
+      "title": "装载合法代表程序",
+      "summary": "在程序运行时装载最小合法写意图程序以建立运行期上下文。",
+      "description": "装载一个合法的观察驱动写意图程序（静态五折校验由理论与契约守卫，本步骤仅建立运行期状态）。",
+      "section": "中枢初始化与订阅调度"
+    },
+    "action:hubRedeliverObs": {
+      "version": "sha256:6828640c043bd35b",
+      "title": "重投未落盘游标并核验缺口门禁",
+      "summary": "当前游标检查点尚未提交且未被阻断时经 deliverOrGap 核验保留期：已裁剪则触发缺口阻断并清退未入网项，未裁剪则幂等重投宿主。",
+      "description": "当当前订阅游标检查点尚未落盘且未被阻断时，中枢可随时经事件订阅调度器核验保留期：若该位点已遭裁剪则触发 DeliveryGap 阻断并清退待入网线上的未入网项，否则幂等重投给当前宿主（覆盖崩溃恢复与超时重投）。",
+      "section": "中枢初始化与订阅调度"
+    },
+    "action:hubRegisterKind": {
+      "version": "sha256:3ba50135beb8b80d",
+      "title": "注册效应处理器",
+      "summary": "按任意顺序向效应网关登记写意图处理器（允许晚于流订阅注册）。",
+      "description": "向效应请求路由注册 WriteIntent 效应标签处理器，与流订阅解耦并允许晚于请求注册。",
+      "section": "中枢初始化与订阅调度"
+    },
+    "action:hubSubmitEffect": {
+      "version": "sha256:6705b4e37362b530",
+      "title": "提交效应请求至网关",
+      "summary": "新请求获 Accepted 入网并挂起检查点，崩溃重投命中 Duplicate 幂等去重出队，处理器尚未注册时返回 Unhandled 留待待入网线。",
+      "description": "调用效应网关提交端口：已入网重投命中 Duplicate 直接去重出队；处理器尚未注册时返回 Unhandled 暂留待入网线（不入网也不挂起检查点）；处理器已注册的新请求获 Accepted 入网并挂起检查点落盘。",
+      "section": "宿主求值与中枢收束"
+    },
+    "action:hubSubscribe": {
+      "version": "sha256:93f44d9435afee0e",
+      "title": "建立流订阅",
+      "summary": "在程序已装载且目标流位于程序允许流集合内时登记行情流的持久订阅。",
+      "description": "核对目标流位于已装载程序的允许流白名单后，在事件订阅调度器中建立持久订阅，不耦合效应处理器注册。",
+      "section": "中枢初始化与订阅调度"
+    },
+    "action:hubVerifyEmit": {
+      "version": "sha256:67c5485fdbb00169",
+      "title": "校验效应权限与活跃游标门禁",
+      "summary": "仅当产出源自当前代宿主、位点未落盘且仍匹配未阻断当前游标时，经 emitEffect 鉴权移入待入网线。",
+      "description": "从跨进程在途线取出带效应产出，先核验其检查点尚未落盘且观察位点正匹配未阻断的当前订阅游标，再经程序运行时鉴权放行至待入网线。",
+      "section": "宿主求值与中枢收束"
+    },
+    "action:upstreamAppendMinus": {
+      "version": "sha256:9779b271e665b9a9",
+      "title": "追加负差分撤回观察",
+      "summary": "对当前净有效且未裁剪的正向观察追加负差分撤回增量。",
+      "description": "上游针对活跃未裁剪正向观察追加负向撤回位点并记录替代关系，用于检验负差分不逆转也不伪造效应。",
+      "section": "上游观察写入与裁剪"
+    },
+    "action:upstreamAppendPlus": {
+      "version": "sha256:74ad63cd0e42cd4a",
+      "title": "追加正向观察增量",
+      "summary": "严格按 p1 -> p2 -> p3 流序向当前纪元追加新的正向观察位点。",
+      "description": "上游写入新的正向观察位点进入活跃观察集合，作为订阅分发与程序求值输入。",
+      "section": "上游观察写入与裁剪"
+    },
+    "action:upstreamCompactObs": {
+      "version": "sha256:fd73a14cbb4c17b8",
+      "title": "闭合裁剪未钉住观察",
+      "summary": "严格按最早前缀（先 p1 再 p2）成对闭合裁剪未钉住观察位点。",
+      "description": "上游调用观察日志裁剪端口回收已过保留期的未钉住位点（若已被负差分撤回则成对闭合裁剪），可能使落后订阅触发投递缺口。",
+      "section": "上游观察写入与裁剪"
+    },
+    "action:upstreamOpenEpoch": {
+      "version": "sha256:4e459329b237cdf0",
+      "title": "开启观察流纪元",
+      "summary": "上游为行情流登记首纪元锚点位点。",
+      "description": "在可撤回观察日志中为目标流开启第 1 观察纪元并登记纪元锚点。",
+      "section": "上游观察写入与裁剪"
+    },
+    "gherkin": {
+      "version": "sha256:441a9c0cfa60932c",
+      "gherkin": {
+        "feature": "观察投递缺口、负差分隔离与宿主崩溃重投（observation_gap_and_retraction）",
+        "narrative": "端到端验证可撤回观察日志在负差分撤回、保留期裁剪缺口与程序宿主崩溃重启交错下的跨进程边界底线。",
+        "background": [
+          {
+            "keyword": "Given",
+            "text": "参与协作方包括上游观察源、中枢引擎、可崩溃重启的盯盘程序宿主与宿主崩溃环境"
+          },
+          {
+            "keyword": "And",
+            "text": "持久化状态由观察日志存储、事件订阅调度、程序运行时与效应网关四个契约模块共同守卫"
+          }
+        ],
+        "rules": [
+          {
+            "id": "minus-delta-irreversible-isolation",
+            "title": "负差分撤回仅静默更新观察检查点，绝不逆转或伪造已入网效应",
+            "description": "观察侧撤回在宿主侧静默落盘，不影响已入网效应网关的不可逆记录。",
+            "sourceKeys": [
+              "property:minusDeltaNeverReversesEffects",
+              "target:witnessMinusDeltaDoesNotUndoEffect"
+            ],
+            "scenarios": [
+              {
+                "id": "minus-delta-does-not-undo-effect",
+                "title": "正向观察驱动效应入网并落盘后，原观察被负差分撤回经宿主静默落盘且原效应保持完整",
+                "kind": "witness",
+                "tags": [
+                  "双宇宙隔离"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "一条正向观察已被宿主消费、触发写意图入网并提交检查点"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "上游事后对该正向观察追加负差分撤回，经订阅投递至宿主并静默推进检查点"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "原效应请求依然不可逆保留在效应网关中，且未因负差分伪造新效应"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessMinusDeltaDoesNotUndoEffect",
+                  "action:upstreamAppendMinus",
+                  "action:hubCommitSilent"
+                ],
+                "traceTarget": "witnessMinusDeltaDoesNotUndoEffect"
+              }
+            ]
+          },
+          {
+            "id": "delivery-gap-blocks-and-recovers",
+            "title": "未确认投递缺口与跳过位点严格阻断推进，经显式确认后从活跃正向观察恢复",
+            "description": "裁剪触发缺口阻断后旧位点不得推进检查点或新入网效应，确认恢复位点必为活跃未裁剪正向观察。",
+            "sourceKeys": [
+              "property:noAdvanceAcrossDeliveryGap",
+              "target:witnessDeliveryGapBlocksAndRecovers",
+              "target:witnessLateOutputAcrossGapRecovery"
+            ],
+            "scenarios": [
+              {
+                "id": "delivery-gap-recovery",
+                "title": "未读观察遭保留期裁剪触发缺口阻断，经确认缺口跳过裁剪段后恢复消费与落盘",
+                "kind": "witness",
+                "tags": [
+                  "缺口自愈"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "某未消费观察位点已被上游保留期裁剪回收"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢分发观察检测到裁剪触发投递缺口阻断订阅"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "中枢在活跃未裁剪正向位点显式确认缺口并恢复投递"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "订阅解除阻断，宿主消费恢复位点并成功提交新检查点"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessDeliveryGapBlocksAndRecovers",
+                  "action:hubDispatchObs",
+                  "action:hubAckGap"
+                ],
+                "traceTarget": "witnessDeliveryGapBlocksAndRecovers"
+              },
+              {
+                "id": "late-output-across-gap-recovery",
+                "title": "旧代宿主产出在途消息后崩溃，游标遭裁剪触发缺口并向前恢复后旧代在途产出滞留等待边界丢弃",
+                "kind": "witness",
+                "tags": [
+                  "崩溃缺口交错",
+                  "旧代在途隔离"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "旧代宿主消费前缀观察并将带代次产出送入跨进程在途线后发生崩溃重启"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "该未落盘游标位点被上游前缀裁剪回收，中枢重投检测到裁剪触发投递缺口并经确认向前跳过恢复"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "旧代过时在途产出仍滞留跨进程信道受代次与游标门禁阻断等待边界丢弃，绝不越过缺口推进检查点或入网效应"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessLateOutputAcrossGapRecovery",
+                  "action:hubRedeliverObs",
+                  "action:hubAckGap"
+                ],
+                "traceTarget": "witnessLateOutputAcrossGapRecovery"
+              }
+            ]
+          },
+          {
+            "id": "crash-idempotent-replay",
+            "title": "宿主崩溃重启后重投同一观察位点在效应网关精确幂等去重",
+            "description": "已入网重投命中重复判定安全出队，且始终满足先入网后落点。",
+            "sourceKeys": [
+              "property:idempotentReplayAndCommitOrder",
+              "target:witnessCrashAndIdempotentReplay",
+              "target:witnessUnhandledEffectDeferredOnToGateway"
+            ],
+            "scenarios": [
+              {
+                "id": "host-crash-idempotent-replay",
+                "title": "宿主崩溃重启后重投同一逻辑检查点请求命中效应网关重复去重",
+                "kind": "witness",
+                "tags": [
+                  "崩溃幂等"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "宿主已消费正向观察并将效应送往中枢，但在检查点落盘前崩溃重启"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢向新代宿主重投同一当前游标观察，新代宿主再次提交同一请求"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "效应网关返回重复判定并幂等去重，不产生重复副作用"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessCrashAndIdempotentReplay",
+                  "action:crashHost",
+                  "action:hubRedeliverObs"
+                ],
+                "traceTarget": "witnessCrashAndIdempotentReplay"
+              },
+              {
+                "id": "unhandled-effect-deferred-on-to-gateway",
+                "title": "效应处理器尚未注册时网关返回未处理并滞留待入网线，绝不提前挂起检查点",
+                "kind": "witness",
+                "tags": [
+                  "延迟注册隔离"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "宿主产出写意图请求进入待入网线时，写意图处理器尚未在网关注册"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "中枢调用效应网关提交该请求"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "网关返回未处理，请求不入网也不进入待落点线，留在待入网线等待注册后重投"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessUnhandledEffectDeferredOnToGateway",
+                  "action:hubSubmitEffect"
+                ],
+                "traceTarget": "witnessUnhandledEffectDeferredOnToGateway"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "module": {
+      "version": "sha256:d8d81048c3a5bdbe",
+      "title": "观察投递缺口、负差分隔离与宿主崩溃重投",
+      "summary": "验证可撤回观察日志在负差分撤回、保留期裁剪缺口与程序宿主崩溃重启交错下的跨进程边界底线（REQ-1、REQ-3、REQ-5）。",
+      "description": "聚焦观察流投递与隔离程序宿主崩溃之间的跨模块并发交错：上游随时追加正向观察、负差分撤回或闭合裁剪触发投递缺口；中枢经活跃游标门禁调度投递、缺口确认恢复与崩溃重投；验证负差分绝不逆转或伪造已入网效应、未确认缺口与跳过位点绝不越界推进检查点或入网新效应、崩溃重投同一逻辑检查点在效应网关精确幂等去重。",
+      "concern": [
+        "负差分撤回跨宇宙污染：观察流上的负差分撤回只能经宿主静默更新观察检查点，绝不能反向抹除已入网效应或伪造新效应请求（REQ-1）。",
+        "日志裁剪缺口与跳过位点越界推进：订阅因保留期裁剪陷入投递缺口期间，以及经缺口确认跳过已裁剪位点之后，旧代在途产出与越界投递绝不能推进检查点或入网新效应，恢复位点必位于活跃未裁剪正向观察（REQ-3）。",
+        "宿主崩溃重投引发重复副作用：程序宿主在检查点落盘前崩溃重启并重投同一观察位点时，效应网关必精确命中幂等去重且严格保持先入网后落点（REQ-1、REQ-5）。"
+      ]
+    },
+    "participant:crashEnv": {
+      "version": "sha256:ddfd54c74757c95d",
+      "title": "宿主崩溃环境",
+      "summary": "随时触发程序宿主崩溃重启，清空宿主进程内观察线并保留中枢与跨进程在途线。",
+      "description": "模拟隔离程序宿主进程突发故障重启：递增运行代次并清空进程内尚未消费的观察输入线，完整保留契约状态与已发出的跨进程在途产出线。"
+    },
+    "participant:hub": {
+      "version": "sha256:69e8a7db10a61ec6",
+      "title": "中枢引擎",
+      "summary": "协调订阅分发、缺口检测与确认恢复、崩溃重投、活跃游标门禁鉴权、网关提交与检查点落盘。",
+      "description": "UTA 持久中枢，负责按游标分发观察与缺口信号、在触发或确认缺口时清退未入网待提交项、校验在途产出仍匹配未阻断当前游标、向效应网关幂等提交请求并推进程序检查点。"
+    },
+    "participant:programHost": {
+      "version": "sha256:06bcb16b1d2d63c0",
+      "title": "盯盘程序宿主",
+      "summary": "隔离消费观察事件并确定性产出写意图或无效应静默检查点，随时可能崩溃重启。",
+      "description": "承载已装载程序的隔离宿主进程，对正向观察确定性产出写意图请求，对负差分撤回仅产出无效应检查点；崩溃后运行代次递增并丢失进程内观察缓冲。"
+    },
+    "participant:upstream": {
+      "version": "sha256:aa2389258af90ee8",
+      "title": "上游观察源",
+      "summary": "开启观察纪元并异步写入正向观察、负差分撤回与保留期裁剪。",
+      "description": "代表向可撤回观察日志持续写入正向增量、事后追加负差分撤回以及按保留期成对闭合裁剪未钉住观察位点的上游观察源。"
+    },
+    "property:idempotentReplayAndCommitOrder": {
+      "version": "sha256:5d712655b59df188",
+      "title": "入网效应均已注册且不丢不提前落点",
+      "summary": "所有已入网请求均已注册效应标签且检查点已提交或位于待落点线，且待落点线仅含已入网请求（未注册 Unhandled 绝不提前挂起落点）。",
+      "description": "双向守卫效应网关与检查点落盘队列：正向确保已入网请求均已注册标签且不丢失检查点提交任务，反向确保待落点线中的检查点均对应已入网请求，未注册退回绝不提前挂起落点。"
+    },
+    "property:minusDeltaNeverReversesEffects": {
+      "version": "sha256:a7f51ec8c0b2ff0f",
+      "title": "负差分撤回绝不逆转或伪造入网效应",
+      "summary": "已提交正向检查点的对应效应必仍不可逆保留于网关，一切在途效应产出、待入网与已入网请求均源自正向观察。",
+      "description": "保证已落盘的正向观察检查点对应的效应始终保留在效应网关中（即使原观察事后遭负差分撤回），同时校验所有在途、待入网与已入网效应携带的观察位点必为正向观察。"
+    },
+    "property:noAdvanceAcrossDeliveryGap": {
+      "version": "sha256:cdb2ae740b424995",
+      "title": "未确认缺口、空游标与跨契约裁剪边界严格阻断越界推进",
+      "summary": "空游标期零投递零落点零入网；有游标期宿主输入线观察位点不越过当前游标流序、待入网线未入网新请求须匹配未阻断游标、一切检查点与效应不越过当前游标流序；跨契约核验实传裁剪集、缺口恢复净有效未裁剪且跳过裁剪前缀、新受理效应与静默负差分落盘必匹配未阻断当前游标。",
+      "description": "保证空游标期间不存在任何观察投递、入网请求或检查点；有游标期间宿主输入线与所有检查点/已入网请求不越过当前游标流序，未确认缺口与跳过位点绝不进入待入网新请求；并跨契约守住 deliverOrGap 实传 obs.compacted、ackGap 仅落于已裁剪前缀之后的净有效未裁剪正向观察，以及新受理效应与静默负差分落盘必匹配未阻断当前游标（已投递至当前未阻断游标的在途产出遇异步裁剪保持一致收敛）。"
+    },
+    "property:safety": {
+      "version": "sha256:48281cffd1f36213",
+      "title": "全局安全底线合取",
+      "summary": "要求负差分单向隔离、缺口阻断与跳过防线、崩溃幂等与提交次序三条安全底线在每步状态同时成立。",
+      "description": "汇总本模块全部三条跨进程安全底线，在所有可达交错与崩溃重启路径下均不得违背。"
+    },
+    "target:witnessCrashAndIdempotentReplay": {
+      "version": "sha256:61d084cb46955041",
+      "title": "宿主崩溃重启后重投命中幂等去重",
+      "summary": "宿主经历崩溃重启后，在检查点落盘前重投同一观察位点请求，效应网关精确返回重复判定并安全去重。",
+      "description": "验证跨宿主崩溃的端到端幂等性：宿主至少崩溃重启一次后重投同一逻辑检查点请求，效应网关返回 SubmitVerdict_Duplicate 去重。"
+    },
+    "target:witnessDeliveryGapBlocksAndRecovers": {
+      "version": "sha256:dcf7d91ac760a8e1",
+      "title": "日志前缀裁剪触发缺口阻断并向前恢复",
+      "summary": "未被负差分抵消的较早前缀位点被裁剪触发缺口阻断后，经 ackGap 严格向前跳过裁剪前缀并在后续活跃正向位点恢复消费与落盘。",
+      "description": "验证日志前缀裁剪缺口的单调向前自愈闭环：较早未消费前缀位点被裁剪触发 DeliveryGap，随后经 ackGap 向前跳过并在后续活跃正向位点恢复投递与检查点落盘。"
+    },
+    "target:witnessLateOutputAcrossGapRecovery": {
+      "version": "sha256:1c43d7eda005599c",
+      "title": "旧代崩溃遗留在途产出跨越缺口恢复",
+      "summary": "旧代宿主产出在途消息后发生崩溃，其未落盘游标遭裁剪触发缺口并经确认向前跳过恢复后，旧代过时在途产出仍滞留跨进程信道等待边界丢弃且无法推进检查点或入网。",
+      "description": "端到端验证跨崩溃与跨缺口的在途产出隔离：旧代宿主产出在途消息后崩溃重启，未落盘游标遭裁剪触发 DeliveryGap 并经 ackGap 向前跳过恢复，旧代过时在途产出滞留于跨进程信道上受代次与游标门禁阻断等待边界丢弃。"
+    },
+    "target:witnessMinusDeltaDoesNotUndoEffect": {
+      "version": "sha256:736570e07e6c2773",
+      "title": "负差分撤回经宿主静默消费落盘且不逆转已入网效应",
+      "summary": "正向观察驱动效应入网并提交检查点后，源头观察被负差分撤回并经宿主静默落盘，原效应仍保留在效应网关。",
+      "description": "端到端验证观察宇宙与效应宇宙的单向不可逆隔离：正向观察已驱动效应入网并落盘，事后上游追加负差分并经宿主静默落盘检查点，既不伪造新效应也不逆转既有入网效应。"
+    },
+    "target:witnessUnhandledEffectDeferredOnToGateway": {
+      "version": "sha256:a954923e76f35e2a",
+      "title": "处理器未注册时返回 Unhandled 滞留待入网线且不提前挂起落点",
+      "summary": "效应处理器尚未注册时提交返回未处理，请求不入网也不挂起检查点，留在待入网线等待注册后重投。",
+      "description": "验证效应处理器晚于流订阅注册时的安全退回行为：submitRequest 返回 SubmitVerdict_Unhandled，请求既不进入 effGw.reqs 也不进入 toCheckpoint 或已提交检查点，留待 toGateway 等待注册后重投。"
+    },
+    "type:HostOutput": {
+      "version": "sha256:c4623a48979ed503",
+      "title": "宿主求值产出载荷",
+      "summary": "封装程序宿主一次观察求值产出的逻辑检查点、可选效应请求标识与发送宿主运行代次。",
+      "description": "宿主发往中枢的跨进程产出消息：正向观察携带待入网请求标识，负差分观察则为空以触发静默检查点推进，同时附带发送方宿主运行代次用于跨崩溃边界识别。"
+    },
+    "type:ObsDelivery": {
+      "version": "sha256:ffc5706cac0ad5f8",
+      "title": "观察投递载荷",
+      "summary": "携带投递给程序宿主的观察位点标识与正负差分符号。",
+      "description": "中枢向隔离宿主投递单条观察事件时使用的消息结构，明确区分正向新增观察与负差分撤回。"
+    },
+    "type:VerifiedEmit": {
+      "version": "sha256:ea2a5bb8c680ba2f",
+      "title": "已鉴权效应载荷",
+      "summary": "封装已过活跃游标与效应白名单校验、等待提交效应网关的检查点与请求标识。",
+      "description": "连接中枢鉴权步骤与效应网关提交步骤的凭据载荷。"
+    },
+    "var:effGw": {
+      "version": "sha256:594a533311ef8a75",
+      "title": "效应请求路由反馈线",
+      "summary": "持久化持有已注册效应标签与已幂等受理的效应请求集合。"
+    },
+    "var:hostEpoch": {
+      "version": "sha256:ba449a01851df170",
+      "title": "程序宿主运行代次",
+      "summary": "每次宿主崩溃重启单调递增的运行代次编号。",
+      "description": "用于区分已退出旧代宿主与当前存活宿主，决定是否需要向新代宿主重投未落盘的当前游标观察。"
+    },
+    "var:inflightToHub": {
+      "version": "sha256:561b8f3fdfa156d8",
+      "title": "宿主至中枢在途产出线",
+      "summary": "宿主已发出的跨进程在途产出线（跨宿主崩溃保留）。",
+      "description": "承载宿主向中枢提交的求值结果；即使宿主随后崩溃重启该消息仍滞留跨进程信道，用于检验游标门禁、幂等去重与过期丢弃。"
+    },
+    "var:obs": {
+      "version": "sha256:969d0d4ec7a027db",
+      "title": "可撤回观察日志存储反馈线",
+      "summary": "持久化持有观察流的纪元、正向观察、负差分替代关系与已裁剪位点集合。"
+    },
+    "var:obsToHost": {
+      "version": "sha256:2adad2dd7c03104a",
+      "title": "宿主待消费观察线",
+      "summary": "程序宿主进程内待消费的观察事件线（宿主崩溃时清空）。",
+      "description": "宿主进程内瞬态输入缓冲；宿主崩溃即清空，由中枢按游标检查点决定是否向新代宿主重投。"
+    },
+    "var:progRt": {
+      "version": "sha256:699765673fe7bd3e",
+      "title": "盯盘程序协调反馈线",
+      "summary": "持久化持有已装载程序的流与效应白名单及已持久提交的检查点集合。"
+    },
+    "var:subDisp": {
+      "version": "sha256:c2468d844c31fc5f",
+      "title": "事件订阅调度反馈线",
+      "summary": "持久化持有持久订阅的流绑定、消费游标与缺口阻断状态。"
+    },
+    "var:toCheckpoint": {
+      "version": "sha256:bcfc14654d9b35c7",
+      "title": "待落盘程序检查点线",
+      "summary": "效应请求已获网关受理或去重、等待持久化写入程序检查点的提交线。",
+      "description": "确保先入网后落点的持久化先后次序。"
+    },
+    "var:toGateway": {
+      "version": "sha256:a7cce5d977e5f347",
+      "title": "已鉴权待入网效应线",
+      "summary": "已通过游标门禁与效应权限校验、等待提交至效应网关的请求线。",
+      "description": "承载待入网的效应凭据：已入网重投项始终可幂等去重出队，未入网新请求在触发或确认缺口时被清退。"
+    }
+  }
+}

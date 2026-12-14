@@ -18,7 +18,6 @@ definitions
 
 types
   -- 合约形态：StandaloneInstrument=标准独立商品，EmbeddedDerivative=经特殊字段表达的嵌入式衍生品
-  -- REQ-2
   ContractMode = <StandaloneInstrument> | <EmbeddedDerivative>;
 
   -- 信封映射规则：锚点字段与衍生品特殊字段互斥，避免同一字段号同时承担两类语义
@@ -31,7 +30,6 @@ types
   inv r == r.anchorFields inter r.derivativeFields = {};
 
   -- 待校验信封草稿：携带上游来源版本、合约形态、已存在字段与来源标签
-  -- REQ-2
   EnvelopeDraft ::
     schemaVer     : nat1          -- 草稿声明的模式版本
     mode          : ContractMode  -- 合约形态
@@ -39,7 +37,6 @@ types
     sourceTags    : set of nat;   -- 上游自带的标签号集合
 
   -- 信封校验判定：EnvelopeValid=校验通过，VersionMismatch=版本失配，MissingAnchorField=缺少锚点字段，MissingDerivativeRule=缺少衍生品规则，MissingDerivativeField=缺少衍生品特殊字段
-  -- REQ-2
   MappingCheck = <EnvelopeValid>
                | <VersionMismatch>
                | <MissingAnchorField>

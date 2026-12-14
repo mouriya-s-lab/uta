@@ -4,21 +4,15 @@
   "module": "hpc_segment",
   "items": {
     "fn:checkPoolSpec": {
-      "version": "sha256:67761dc74b0c3cdc",
-      "title": "段池准入前提校验",
-      "summary": "按列唯一性、模式一致性、全扁平列、8B/64B 对齐、采样与断档配置及环槽容量六道关卡依次校验段规格。",
-      "description": "依次检验：（1）列清单无重复字段编号；（2）字段集合与类型与上游 StreamSchema 严格一致；（3）所有列均为扁平定长列；（4）列偏移互斥且 8B 对齐、整段字节数（rowsPerSeg * rowStride）满足 64B SIMD 块对齐；（5）采样周期 cadenceMs 大于 0 且断档策略不为 UnspecifiedGap；（6）至少具备 2 个环槽且总行数不少于声明的最大借用窗口 maxWindowRows。"
-    },
-    "fn:colsAlignedDisjoint": {
-      "version": "sha256:199c1e1d966ae018",
-      "title": "列偏移对齐与互斥校验",
-      "summary": "校验行步长与各列偏移均按 8 字节对齐，且各列按偏移严格递增、互不重叠并完全落在行步长之内。",
-      "description": "检查 rowStride 为 8 的整数倍、每列 offset 为 8 的整数倍、相邻列之间至少间隔 8 字节，且最后一列的结束字节不超过 rowStride，避免共享内存读取越界或字段内存重叠。"
+      "version": "sha256:886b26ad5946cd65",
+      "title": "段池准入四前提校验",
+      "summary": "按列唯一性、模式一致性、全扁平定长列及环槽容量四道关卡依次校验段规格。",
+      "description": "依次检验：（1）列清单无重复字段编号；（2）字段集合与列类型与上游 StreamSchema 严格一致；（3）所有列均为扁平定长列（F64、I64 或 TsNs）；（4）至少具备 2 个环槽且总行数（ringSlots * rowsPerSeg）不少于声明的最大借用窗口 maxWindowRows。"
     },
     "fn:deriveLayoutFingerprint": {
-      "version": "sha256:f8fec257530ef7b8",
+      "version": "sha256:0db281f6a8aaa70e",
       "title": "派生结构化布局指纹",
-      "summary": "从段规格中精确提取列规格序列、行步长与每段行数，生成严格单射的布局指纹供跨组件握手校验。"
+      "summary": "从段规格中精确提取列规格序列与每段行数，生成严格单射的布局指纹供跨组件握手校验。"
     },
     "fn:inRingWindow": {
       "version": "sha256:8f1e48ac8e3e6c95",
@@ -32,19 +26,13 @@
       "summary": "判断给定列物理类型是否属于可进入零拷贝共享段的 8 字节扁平定长类型（F64、I64 或 TsNs）。"
     },
     "fn:law_fingerprintDistinguishesLayout": {
-      "version": "sha256:4d011e82c0240c72",
-      "title": "定律：布局指纹严格区分任意物理变化",
-      "summary": "行步长、每段行数或列物理类型中任意一项发生变动，派生出的布局指纹必然互不相同。",
-      "description": "在基准 F64 段规格基础上，分别改动行步长、每段行数与列物理类型（改为 I64），验证四者的 LayoutFingerprint 两两不等，证明指纹具备严格单射性、绝不发生跨维度碰撞。"
-    },
-    "fn:law_misalignedBlockRejected": {
-      "version": "sha256:caa7eab4307f1cfa",
-      "title": "定律：字节或块未对齐恒被拒绝",
-      "summary": "整段字节数未按 64 字节对齐或列偏移未按 8 字节对齐的段规格，校验恒返回内存对齐或步长不合规。",
-      "description": "分别构造整段 56 字节（7 行 × 8 字节，未满足 64B 对齐）和列偏移为 4 字节（未满足 8B 对齐）的非法段规格，验证 checkPoolSpec 均恒定返回 MisalignedLayout。"
+      "version": "sha256:adc25180d94b51ef",
+      "title": "定律：布局指纹严格区分列类型或每段行数变化",
+      "summary": "列物理类型或每段行数发生任意变动时，派生出的结构化布局指纹必然互不相同。",
+      "description": "在基准 F64 段规格基础上，分别改动每段行数（增加正偏移量 delta）与列物理类型（改为 I64），验证三者的 LayoutFingerprint 两两不等，证明指纹具备严格单射性、绝不发生碰撞。"
     },
     "fn:law_nonFlatColAlwaysRejected": {
-      "version": "sha256:4c5b7b2271338d53",
+      "version": "sha256:d659c3d122841e5a",
       "title": "定律：非扁平列恒被段池拒绝",
       "summary": "无论段规格中出现变长字节列（VarBytes）还是堆引用列（HeapRef），段池准入校验恒返回包含非扁平列。",
       "description": "对任意字段编号构造含 VarBytes 或 HeapRef 的段规格与对应上游模式，checkPoolSpec 必精准拒绝为 NonFlatColumn，确保变长数据或堆指针绝不混入零拷贝共享段。"
@@ -56,10 +44,10 @@
       "description": "验证两方面：若历史段号 segSeq 在 headSeq 时已不在窗口内，则写头推进到 headSeq + 1 后仍不在窗口内；且当写头达到或超过 segSeq + ringSlots 时，该段恒处于已淘汰状态，杜绝陈旧借用句柄复活读到被覆写的内存。"
     },
     "gherkin": {
-      "version": "sha256:c78c5681468f90df",
+      "version": "sha256:6fba0fe11655c922",
       "gherkin": {
         "feature": "HPC 零拷贝列式段物理布局代数（hpc_segment）",
-        "narrative": "约束只读共享内存列式段的物理准入前提（全扁平定长列、8B 列对齐、64B SIMD 块对齐、采样周期与缺口策略、环槽容量）、单射布局指纹及不可逆环窗淘汰。",
+        "narrative": "约束只读共享内存列式段的四项准入前提（列唯一、与上游模式一致、全扁平定长列、环槽容量足够）、单射布局指纹及不可逆环窗淘汰。",
         "rules": [
           {
             "id": "flat-columns-only",
@@ -102,45 +90,17 @@
             ]
           },
           {
-            "id": "alignment-and-pool-preconditions",
-            "title": "段布局必须满足 8B 列不重叠对齐、64B 块对齐及完整的周期与环槽容量",
-            "description": "按列重复 → 模式失配 → 非扁平列 → 对齐违例 → 缺周期/缺口策略 → 环槽不足顺序逐项拦截。",
+            "id": "schema-and-ring-preconditions",
+            "title": "段规格必须满足列编号无重复、与上游模式一致且环槽容量覆盖借用窗口",
+            "description": "按列重复 → 模式失配 → 非扁平列 → 环槽容量不足顺序逐项拦截。",
             "sourceKeys": [
               "fn:checkPoolSpec",
-              "fn:colsAlignedDisjoint",
-              "fn:law_misalignedBlockRejected"
+              "type:PoolCheck"
             ],
             "scenarios": [
               {
-                "id": "law-misaligned-rejected",
-                "title": "定律：单段字节数不满足 64B 对齐或列偏移不满足 8B 对齐恒被拒绝",
-                "kind": "law",
-                "tags": [
-                  "代数定律",
-                  "SIMD对齐"
-                ],
-                "steps": [
-                  {
-                    "keyword": "Given",
-                    "text": "段规格的每段总字节数不是 64 字节整数倍，或某列偏移不是 8 字节整数倍"
-                  },
-                  {
-                    "keyword": "When",
-                    "text": "执行段池准入校验"
-                  },
-                  {
-                    "keyword": "Then",
-                    "text": "两种错位规格均恒返回「布局未对齐」"
-                  }
-                ],
-                "sourceKeys": [
-                  "fn:law_misalignedBlockRejected",
-                  "fn:checkPoolSpec"
-                ]
-              },
-              {
-                "id": "insufficient-ring-or-cadence",
-                "title": "缺少采样周期、未指定缺口策略或环槽容量不足覆盖最大借用窗口时被拒",
+                "id": "insufficient-ring-or-schema",
+                "title": "列重复、与上游模式不匹配或环槽容量不足覆盖最大借用窗口时被拒",
                 "kind": "refusal",
                 "tags": [
                   "段池前提"
@@ -148,7 +108,7 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "段规格已满足扁平列与字节对齐，但采样周期为 0、缺口策略未指定，或环槽数小于 2 / 总行数小于最大借用窗口"
+                    "text": "段规格存在重复列编号、与上游 StreamSchema 不一致，或环槽数小于 2 / 总行数小于最大借用窗口"
                   },
                   {
                     "keyword": "When",
@@ -156,7 +116,7 @@
                   },
                   {
                     "keyword": "Then",
-                    "text": "分别返回「缺少周期或断档策略」或「环槽窗口不足」"
+                    "text": "分别返回「存在重复字段编号」「与上游列模式不匹配」或「环槽容量不足以覆盖窗口」"
                   }
                 ],
                 "sourceKeys": [
@@ -168,8 +128,8 @@
           },
           {
             "id": "injective-layout-fingerprint",
-            "title": "结构化布局指纹严格单射区分列类型、行步长与每段行数",
-            "description": "不采用有碰撞风险的哈希值，直接提取完整列规格序列、行步长与每段行数作为握手指纹。",
+            "title": "结构化布局指纹严格单射区分列类型与每段行数",
+            "description": "不采用有碰撞风险的哈希值，直接提取完整列规格序列与每段行数作为握手指纹。",
             "sourceKeys": [
               "fn:deriveLayoutFingerprint",
               "type:LayoutFingerprint",
@@ -178,7 +138,7 @@
             "scenarios": [
               {
                 "id": "law-fingerprint-injective",
-                "title": "定律：改动列类型、行步长或每段行数必产生不同布局指纹",
+                "title": "定律：改动列类型或每段行数必产生不同布局指纹",
                 "kind": "law",
                 "tags": [
                   "代数定律",
@@ -187,7 +147,7 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "一份基准列式段规格，以及分别改动了行步长、每段行数或列物理类型的三份变体规格"
+                    "text": "一份基准列式段规格，以及分别改动了每段行数或列物理类型的两份变体规格"
                   },
                   {
                     "keyword": "When",
@@ -195,7 +155,7 @@
                   },
                   {
                     "keyword": "Then",
-                    "text": "任意两份不同物理布局的指纹均严格不等，绝不发生静默误读"
+                    "text": "任意两份不同布局的指纹均严格不等，绝不发生静默误读"
                   }
                 ],
                 "sourceKeys": [
@@ -247,15 +207,15 @@
       }
     },
     "module": {
-      "version": "sha256:2f58f58e3ff8a151",
+      "version": "sha256:1ddd9e76df3c93d2",
       "title": "HPC 列式段物理布局代数",
-      "summary": "定义零拷贝只读共享内存段的扁平定长列准入规则、内存对齐约束、结构化布局指纹与环形保留窗口语义。",
-      "description": "为支撑程序盯盘、一级/二级高性能指标计算及量化原始数据源，本理论从纯值层面锁死共享内存列式段的物理安全边界：仅允许 8 字节扁平定长标量列进入段池，强制 8 字节列对齐与 64 字节 SIMD 缓存行块对齐，用严格单射的结构化指纹防止跨进程布局错位，并刻画单调段序号在环形保留窗口中的不可逆淘汰。"
+      "summary": "定义零拷贝只读共享内存段的扁平定长列准入规则、结构化布局指纹与环形保留窗口语义（REQ-1、REQ-3）。",
+      "description": "为支撑程序盯盘、一级/二级高性能指标计算及量化原始数据源，本理论从纯值层面锁死共享内存列式段的边界：仅允许扁平定长标量列（F64、I64、TsNs）进入段池，核验列唯一性、与上游模式一致及环槽容量覆盖借用窗口，用严格单射的结构化指纹防止跨进程布局错位，并刻画单调段序号在环形保留窗口中的不可逆淘汰；具体字节对齐粒度与断档填充策略留给实现层。"
     },
     "type:ColSpec": {
-      "version": "sha256:37a79b7cfc94b850",
-      "title": "单列物理布局规格",
-      "summary": "描述单列在行记录中的字段编号（colId）、物理列类型（colType）与行内字节偏移（offset）。"
+      "version": "sha256:4963c53f1ab87e40",
+      "title": "单列物理规格",
+      "summary": "描述单列的字段编号（colId）与物理列类型（colType），字节偏移留给实现层。"
     },
     "type:ColType": {
       "version": "sha256:97181bf8bfb59ddb",
@@ -270,57 +230,34 @@
         "HeapRef": "堆引用列"
       }
     },
-    "type:GapPolicy": {
-      "version": "sha256:8a52c7092ed5b9d6",
-      "title": "采样断档填充策略",
-      "summary": "规定固定采样周期内行情或观测流出现数据缺口时的确定性处理策略。",
-      "quotes": {
-        "StrictHalt": "严格停机报错",
-        "CarryForward": "沿用前值填充",
-        "ZeroFill": "补零填充",
-        "UnspecifiedGap": "未指定策略"
-      }
-    },
     "type:LayoutFingerprint": {
-      "version": "sha256:09e2dbea5a65d7b2",
+      "version": "sha256:39382255a8070f78",
       "title": "段物理布局指纹",
-      "summary": "由列规格序列、行步长与每段行数直接构成的结构化单射指纹，用于在读写握手时杜绝布局错配与哈希碰撞。",
-      "description": "不采用有损摘要，而是完整保留 cols、rowStride 与 rowsPerSeg 三个物理维度；读写双方比对指纹即可零歧义确认共享内存的二进制布局完全一致。"
+      "summary": "由列规格序列与每段行数直接构成的结构化单射指纹，用于在读写握手时杜绝布局错配与哈希碰撞。",
+      "description": "不采用有损摘要，而是完整保留 cols 与 rowsPerSeg 两个维度；读写双方比对指纹即可零歧义确认共享段布局完全一致。"
     },
     "type:PoolCheck": {
-      "version": "sha256:4ed212f36ffa93cb",
+      "version": "sha256:cbfaa6f22d9451a8",
       "title": "段池准入判定",
-      "summary": "表示段规格是否具备进入零拷贝定长段池的物理资格，或在拒绝时给出具体违规原因。",
+      "summary": "表示段规格是否具备进入零拷贝定长段池的资格，或在拒绝时给出具体违规原因。",
       "quotes": {
         "PoolEligible": "符合段池准入条件",
         "SchemaMismatch": "与上游列模式不匹配",
         "NonFlatColumn": "包含非扁平列",
         "DuplicateColumn": "存在重复字段编号",
-        "MisalignedLayout": "内存对齐或步长不合规",
-        "MissingCadenceOrGap": "缺少采样周期或断档策略",
         "InsufficientRingWindow": "环槽容量不足以覆盖窗口"
       }
     },
     "type:SegmentSpec": {
-      "version": "sha256:ba6e07e190a41518",
+      "version": "sha256:bb1bedac24e2019d",
       "title": "只读列式段规格",
-      "summary": "完整声明共享内存列式段的列清单、行步长、每段行数、环槽数、采样周期、断档策略与最大借用窗口。",
-      "description": "将物理内存布局参数（cols、rowStride、rowsPerSeg）与时间采样及窗口容量参数（ringSlots、cadenceMs、gapPolicy、maxWindowRows）统一打包，作为段池准入校验 checkPoolSpec 的输入规格。"
+      "summary": "声明共享内存列式段的列清单、每段行数、环槽数量与最大借用窗口行数。",
+      "description": "打包列规格序列（cols）、每段行数（rowsPerSeg）、环形保留槽数（ringSlots）与最大借用窗口行数（maxWindowRows），作为段池准入校验 checkPoolSpec 的输入规格。"
     },
     "type:StreamSchema": {
       "version": "sha256:fb53d9baa6b4646e",
       "title": "数据流物理列模式",
       "summary": "描述只读数据源中每个字段编号到其物理列类型的映射关系。"
-    },
-    "val:SIMD_ALIGN": {
-      "version": "sha256:d5cd48311959f464",
-      "title": "SIMD 块对齐字节数",
-      "summary": "整段内存字节数必须满足的 64 字节缓存行与 SIMD 向量化对齐粒度。"
-    },
-    "val:WORD_BYTES": {
-      "version": "sha256:a21c9499703d99b8",
-      "title": "定长列字长字节数",
-      "summary": "每个扁平定长列占用的 8 字节基础对齐与存储步宽。"
     }
   }
 }

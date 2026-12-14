@@ -1,4 +1,4 @@
--- 外部写边界契约盒子：按泳道串行准入正常写与撤单头、在写屏障处校验信封规则与草稿合法性，并收敛写尝试终态；端口间先后由 design/behavior 持有。
+-- 外部写边界契约模块：按泳道串行准入正常写与撤单头、在写屏障处校验信封规则与草稿合法性，并收敛写尝试终态；传输协议、超时重试与取证编排留给实现与 design/behavior 持有。
 -- REQ-1
 -- REQ-2
 module uta_hub_writeBoundary
@@ -28,6 +28,7 @@ types
   WriteOutcome = <Accepted> | <Rejected> | <NotSent> | <Found> | <Absent>;
   AdmitVerdict = <Admitted> | <LaneBlocked>;
 
+-- 外部写尝试的通道归属、准入角色、撤单目标、持久写屏障集合、终态结局与已放弃等待集合。
 state Boundary of
   laneOf       : map AttemptId to LaneKey
   roleOf       : map AttemptId to AdmitRole
@@ -37,15 +38,16 @@ state Boundary of
   abandoned    : set of AttemptId
 inv mk_Boundary(lo, ro, ct, bar, outs, abd) ==
   dom lo = dom ro and
-  dom ct subset dom lo and
-  (forall a in set dom ct &
-     ro(a) = <CancelHead> and
-     ct(a) in set dom lo and
-     lo(ct(a)) = lo(a)) and
   bar subset dom lo and
+  dom ct = {a | a in set dom ro & ro(a) = <CancelHead>} and
+  (forall a in set dom ct &
+     ct(a) in set bar and
+     ct(a) <> a and
+     ro(ct(a)) = <Normal> and
+     lo(ct(a)) = lo(a)) and
   dom outs subset dom lo and
   abd subset bar and
-  (forall a in set dom outs & a not in set bar => outs(a) = <NotSent>) and
+  (forall a in set dom outs & (outs(a) = <NotSent> <=> a not in set bar)) and
   (forall l in set rng lo &
      card {a | a in set dom lo &
              lo(a) = l and ro(a) = <Normal> and
@@ -81,7 +83,8 @@ operations
       wr laneOf, roleOf, cancelTarget
   pre a not in set dom laneOf and target in set dom laneOf
   post let ln = laneOf~(target),
-           canCancel = target in set barriers and
+           canCancel = roleOf~(target) = <Normal> and
+                       target in set barriers and
                        target not in set dom outcomes and
                        target not in set abandoned and
                        not (exists x in set dom laneOf~ &
@@ -121,7 +124,6 @@ operations
   post outcomes = outcomes~ munion {a |-> <NotSent>};
 
   -- REQ-1
-  -- REQ-2
   settleOutcome(a : AttemptId, out : WriteOutcome)
   ext rd barriers
       wr outcomes

@@ -57,7 +57,7 @@ model {
 
       effectGateway = component '效应请求路由' {
         #contract
-        description '统一受理下游与程序提交的写意图、断点裁决与控制请求，分派至对应处理块并转发执行进展'
+        description '统一受理下游与程序提交的写意图、断点裁决与控制请求，分派至对应处理块并分发执行进展'
         metadata {
           group '效应宇宙'
         }
@@ -65,7 +65,7 @@ model {
 
       approvalGate = component '执行断点与放行门' {
         #contract
-        description '维护写意图进入外部写边界前的执行断点与版本修订，接收外部系统传入的继续或拒绝裁决，核对观察依据与上游在线能力并决定是否放行'
+        description '维护写意图执行断点与修订版本，受理转交的裁决结果并按观察依据与上游在线能力决定放行'
         metadata {
           group '效应宇宙'
         }
@@ -81,7 +81,7 @@ model {
 
       integrationRegistry = component '接入与映射治理' {
         #contract
-        description '管理上游接入会话与在线能力，维护映射规则与能力投影'
+        description '管理上游接入会话、在线能力、只读数据结构定义与可写请求映射规则'
         metadata {
           group '边界治理'
         }
@@ -89,7 +89,7 @@ model {
 
       programRuntime = component '盯盘程序协调' {
         #contract
-        description '管理盯盘程序与指标算子装载，驱动宿主运行、保存检查点并转发派生与效应产出'
+        description '管理盯盘程序与指标算子装载，驱动宿主运行、发起按需查询并转发派生与效应产出'
         metadata {
           group '程序编排'
         }
@@ -107,7 +107,7 @@ model {
 
     effectStore = store '效应日志存储' {
       technology 'Append-only event log'
-      description '持久保存写意图、断点裁决、外部写事实与程序检查点的只追加日志'
+      description '持久保存效应事实、持久订阅进度与程序检查点的只追加日志'
       metadata {
         group '核心中枢'
       }
@@ -140,7 +140,7 @@ model {
 
     codemodeCli = container 'CodeMode CLI' {
       technology 'CLI application'
-      description '按上游在线能力自动生成代码化接口，统一对外封装中枢能力而不区分调用方'
+      description '按上游在线能力自动生成代码化接口，统一对外封装中枢查询与控制能力'
       metadata {
         group '下游接入'
       }
@@ -149,12 +149,12 @@ model {
 
   providers = system '交易与行情提供商' {
     #external
-    description '持有账户、订单、持仓、行情与新闻等原值的外部券商、交易所与数据源'
+    description '持有账户、订单、持仓、行情与新闻等原始状态的外部券商、交易所与数据源'
   }
 
   openalice = system 'OpenAlice' {
     #external
-    description '经下游统一入口与事件订阅端点接入 UTA 的外部系统'
+    description '消费市场事件、驱动 AI 决策并发起交易意图与策略控制的外部智能交易系统'
   }
 
   autoquant = system 'AutoQuant v3' {
@@ -163,31 +163,31 @@ model {
   }
 
   // L1 系统上下文关系
-  openalice -> uta '经自动生成接口查询、提交意图、回传断点裁决与配置'
-  uta -> openalice '经 MCP（事件驱动注入）与 Webhook 推送事件'
+  openalice -> uta '发起市场查询、交易意图与策略控制指令'
+  uta -> openalice '推送行情指标信号与执行进展事件'
   autoquant -> uta '订阅原始与指标数据源'
-  uta -> providers '订阅行情、查询并提交外部写'
+  uta -> providers '订阅行情、按需查询账户数据并提交外部交易写请求'
 
   // L2 UTA 容器层关系
-  openalice -> uta.codemodeCli '经自动生成的统一接口调用'
-  uta.subscriptionGateway -> openalice '经 MCP（事件驱动注入）与 Webhook 推送事件'
+  openalice -> uta.codemodeCli '发起数据查询、交易意图与控制指令'
+  uta.subscriptionGateway -> openalice '经 MCP 与 Webhook 推送行情信号与执行进展'
   autoquant -> uta.subscriptionGateway '订阅原始与指标数据源'
-  uta.upstream -> providers '订阅行情、查询并提交外部写'
+  uta.upstream -> providers '订阅行情、按需查询账户数据并提交外部交易写请求'
 
   uta.upstream -> uta.hub '上报能力与推送观察流'
-  uta.hub -> uta.upstream '下发配置、查询、外部写与核查'
+  uta.hub -> uta.upstream '下发接入配置、发起查询并提交外部写请求与结果核查'
   uta.hub -> uta.observationStore '读写与撤回观察事件流'
-  uta.hub -> uta.effectStore '读写效应事实与程序检查点'
+  uta.hub -> uta.effectStore '读写效应事实、订阅进度与程序检查点'
   uta.hub -> uta.programHost '投递事件并收回信号与效应请求'
   uta.hub -> uta.hpcEngine '分发观察数据并管理指标计算'
   uta.hpcEngine -> uta.hub '回流基础与衍生指标流'
-  uta.hub -> uta.subscriptionGateway '推送订阅事件与指标信号'
+  uta.hub -> uta.subscriptionGateway '推送订阅事件、指标信号与执行进展'
   uta.subscriptionGateway -> uta.hub '注册订阅并确认消费进度'
-  uta.codemodeCli -> uta.hub '转发至中枢统一接口'
+  uta.codemodeCli -> uta.hub '读取在线能力并提交查询与受控请求'
 
   // L3 中枢引擎组件层关系
   uta.upstream -> uta.hub.integrationRegistry '上报会话与能力声明'
-  uta.upstream -> uta.hub.observationIngress '推送只读数据源与回报观察'
+  uta.upstream -> uta.hub.observationIngress '推送只读数据源与执行回报'
   uta.hub.integrationRegistry -> uta.upstream '下发接入配置与映射规则'
   uta.hub.readCoordinator -> uta.upstream '发起上游按需查询'
   uta.hub.writeBoundary -> uta.upstream '发出外部写请求与结果核查'
@@ -198,6 +198,7 @@ model {
   uta.hub.approvalGate -> uta.observationStore '核对写意图所依据的观察'
   uta.hub.writeBoundary -> uta.observationStore '读取回报以确认写结果'
 
+  uta.hub.subscriptionDispatcher -> uta.effectStore '持久化订阅关系与消费进度'
   uta.hub.effectGateway -> uta.effectStore '读写效应请求与执行进展'
   uta.hub.approvalGate -> uta.effectStore '记录意图版本与断点裁决'
   uta.hub.writeBoundary -> uta.effectStore '记录外部写尝试与最终结果'
@@ -212,8 +213,8 @@ model {
   uta.hub.effectGateway -> uta.subscriptionGateway '推送断点事件与执行进展'
   uta.subscriptionGateway -> uta.hub.subscriptionDispatcher '注册订阅并确认消费进度'
 
-  uta.codemodeCli -> uta.hub.readCoordinator '查询观察与按需读'
-  uta.codemodeCli -> uta.hub.integrationRegistry '读取在线能力投影'
+  uta.codemodeCli -> uta.hub.readCoordinator '发起观察与按需只读查询'
+  uta.codemodeCli -> uta.hub.integrationRegistry '读取在线能力'
   uta.codemodeCli -> uta.hub.effectGateway '提交意图、断点裁决与控制请求'
 
   uta.hub.subscriptionDispatcher -> uta.hub.programRuntime '分发订阅观察事件'
@@ -221,9 +222,9 @@ model {
   uta.hub.programRuntime -> uta.hub.observationIngress '写入派生观察'
   uta.hub.programRuntime -> uta.hub.effectGateway '提交受控效应请求'
   uta.hub.effectGateway -> uta.hub.approvalGate '转交写意图与断点裁决'
-  uta.hub.effectGateway -> uta.hub.writeBoundary '触发结果核查与撤单放弃'
+  uta.hub.effectGateway -> uta.hub.writeBoundary '触发结果核查、撤单与放弃等待'
   uta.hub.effectGateway -> uta.hub.integrationRegistry '应用接入与映射配置'
-  uta.hub.effectGateway -> uta.hub.programRuntime '管理盯盘程序装载与启停'
+  uta.hub.effectGateway -> uta.hub.programRuntime '管理盯盘程序与指标算子装载及启停'
   uta.hub.effectGateway -> uta.hub.observationIngress '应用日志保留策略'
   uta.hub.readCoordinator -> uta.hub.observationIngress '归档按需读得的观察'
   uta.hub.approvalGate -> uta.hub.integrationRegistry '核查上游在线能力'
@@ -233,7 +234,7 @@ model {
 
 deployment {
   machine utaMachine 'UTA 主机' {
-    description '运行 UTA 全部本地容器与数据存储的单台主机，各进程域彼此隔离，受控数据经只读共享内存页传递'
+    description '运行 UTA 全部本地容器与数据存储的单台主机，各进程域彼此隔离'
 
     trustZone coreZone '核心宿主域' {
       description '运行中枢引擎、双日志存储与下游无状态入口的受信任进程域'
