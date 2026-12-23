@@ -12,9 +12,11 @@ imports
       validateEnvelope : EnvelopeRule * EnvelopeDraft +> MappingCheck renamed validateEnvelope
 exports
   types
-    AttemptId; LaneKey; struct WaitStatus; struct Barriered; struct Attempt; Attempts;
+    AttemptId; LaneKey; struct WriteStage; struct Attempt; Attempts;
     struct WriteOutcome; struct AdmitVerdict
   functions
+    isNormal : Attempt -> bool;
+    hasBarrier : Attempt -> bool;
     laneOf : Attempts * AttemptId -> LaneKey;
     laneClear : Attempts * LaneKey -> bool;
     canCancel : Attempts * AttemptId -> bool
@@ -42,20 +44,20 @@ types
     target : AttemptId;
   Role = Normal | CancelHead;
 
-  -- 占道等待：Waiting=未放弃，Abandoned=已放弃等待并让出泳道
-  WaitStatus = <Waiting> | <Abandoned>;
-  -- 已落写屏障：是否放弃等待与是否已得终态互不约束，放弃等待后仍可收到迟到终态
-  Barriered ::
-    wait    : WaitStatus
-    outcome : [WriteOutcome];
-  -- 写尝试进展：Admitted=已准入未落屏障，NotSent=未落屏障即失效
-  WriteStage = <Admitted> | <NotSent> | Barriered;
+  -- 占道等待期间得到终态
+  Settled ::
+    outcome : WriteOutcome;
+  -- 放弃等待、让出泳道之后才得到终态
+  SettledLate ::
+    outcome : WriteOutcome;
+  -- 写尝试处境：Admitted=已准入未落屏障，NotSent=未落屏障即失效，Waiting=已落屏障占道等待终态，Abandoned=已落屏障但放弃等待、仍可收到终态
+  WriteStage = <Admitted> | <NotSent> | <Waiting> | <Abandoned> | Settled | SettledLate;
 
   Attempt ::
     role  : Role
     stage : WriteStage;
 
-  -- 全部写尝试：撤单头只指向已落屏障的正常写；同一泳道上占道的正常写与占道的撤单头各至多一个
+  -- 全部写尝试：撤单头只指向已落屏障的正常写；同一泳道上若有两个尝试占道，其一必为指向另一个的撤单头
   -- REQ-1
   Attempts = map AttemptId to Attempt
   inv as ==
@@ -66,10 +68,11 @@ types
          others -> true
        end) and
     (forall a, b in set dom as &
-       a <> b and occupies(as(a)) and occupies(as(b)) and isNormal(as(a)) = isNormal(as(b)) =>
-         laneIn(as, a) <> laneIn(as, b));
+       a <> b and occupies(as(a)) and occupies(as(b)) and laneIn(as, a) = laneIn(as, b) =>
+         cancels(as(a), b) or cancels(as(b), a));
 
 functions
+  -- 正常写而非撤单头
   isNormal : Attempt -> bool
   isNormal(at) ==
     cases at.role:
@@ -77,17 +80,23 @@ functions
       others       -> false
     end;
 
+  -- 指向指定目标的撤单头
+  cancels : Attempt * AttemptId -> bool
+  cancels(at, target) ==
+    cases at.role:
+      mk_CancelHead(t) -> t = target,
+      others           -> false
+    end;
+
+  -- 已落写屏障
   hasBarrier : Attempt -> bool
   hasBarrier(at) ==
-    cases at.stage:
-      mk_Barriered(-, -) -> true,
-      others             -> false
-    end;
+    at.stage not in set {<Admitted>, <NotSent>};
 
   -- 占道：尚未得到终态且未被放弃等待
   occupies : Attempt -> bool
   occupies(at) ==
-    at.stage = <Admitted> or at.stage = mk_Barriered(<Waiting>, nil);
+    at.stage in set {<Admitted>, <Waiting>};
 
   -- 正常写取自身泳道，撤单头取目标的泳道；目标不是正常写时无泳道
   laneIn : (map AttemptId to Attempt) * AttemptId -> [LaneKey]
@@ -118,14 +127,13 @@ functions
   laneClear(as, ln) ==
     forall a in set dom as & laneOf(as, a) = ln => not occupies(as(a));
 
-  -- 可撤：目标是占道且已落屏障的正常写，且该泳道没有占道的撤单头
+  -- 可撤：目标是占道等待终态的正常写，且没有占道的撤单头指向它
   -- REQ-1
   canCancel : Attempts * AttemptId -> bool
   canCancel(as, target) ==
     isNormal(as(target)) and
-    as(target).stage = mk_Barriered(<Waiting>, nil) and
-    not (exists a in set dom as &
-           not isNormal(as(a)) and occupies(as(a)) and laneOf(as, a) = laneOf(as, target))
+    as(target).stage = <Waiting> and
+    not (exists a in set dom as & cancels(as(a), target) and occupies(as(a)))
   pre target in set dom as;
 
 state Boundary of
@@ -161,7 +169,7 @@ operations
   pre a in set dom attempts and
       attempts(a).stage = <Admitted> and
       validateEnvelope(rule, draft) = <EnvelopeValid>
-  post attempts = attempts~ ++ {a |-> mu(attempts~(a), stage |-> mk_Barriered(<Waiting>, nil))};
+  post attempts = attempts~ ++ {a |-> mu(attempts~(a), stage |-> <Waiting>)};
 
   -- REQ-1
   expireUnbarriered(a : AttemptId)
@@ -174,17 +182,15 @@ operations
   settleOutcome(a : AttemptId, out : WriteOutcome)
   ext wr attempts
   pre a in set dom attempts and
-      cases attempts(a).stage:
-        mk_Barriered(-, o) -> o = nil,
-        others             -> false
-      end
-  post attempts = attempts~ ++ {a |-> mu(attempts~(a), stage |-> mu(attempts~(a).stage, outcome |-> out))};
+      attempts(a).stage in set {<Waiting>, <Abandoned>}
+  post attempts = attempts~ ++ {a |-> mu(attempts~(a), stage |->
+         if attempts~(a).stage = <Waiting> then mk_Settled(out) else mk_SettledLate(out))};
 
   -- REQ-1
   abandonWaiting(a : AttemptId)
   ext wr attempts
   pre a in set dom attempts and
-      attempts(a).stage = mk_Barriered(<Waiting>, nil)
-  post attempts = attempts~ ++ {a |-> mu(attempts~(a), stage |-> mk_Barriered(<Abandoned>, nil))};
+      attempts(a).stage = <Waiting>
+  post attempts = attempts~ ++ {a |-> mu(attempts~(a), stage |-> <Abandoned>)};
 
 end uta_hub_writeBoundary

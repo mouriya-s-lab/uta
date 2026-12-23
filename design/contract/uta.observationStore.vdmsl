@@ -44,11 +44,18 @@ types
   -- 日志条目：一个位点恰为锚点、正向观察或撤回之一
   Entry = Anchor | Plus | Minus;
 
-  -- 观察日志：位点到条目，撤回关系须合法
+  -- 观察日志：位点到条目；撤回关系须合法，每条正向观察所属纪元须已开启，同一流同一纪元只开启一次
   -- REQ-1
   -- REQ-3
   Lineage = map PosId to Entry
-  inv lg == validRetractions(plusPositions(lg), retractions(lg));
+  inv lg ==
+    validRetractions(plusPositions(lg), retractions(lg)) and
+    (forall p in set dom lg &
+       cases lg(p):
+         mk_Plus(sk, ep)   -> mk_Anchor(sk, ep) in set rng lg,
+         mk_Anchor(-, -)   -> forall q in set dom lg & lg(q) = lg(p) => q = p,
+         mk_Minus(-)       -> true
+       end);
 
 functions
   -- 撤回关系：撤回位点到被撤回的正向位点
@@ -65,16 +72,15 @@ functions
   plusPositions(lg) ==
     { p | p in set dom lg & cases lg(p): mk_Plus(-, -) -> true, others -> false end };
 
-  -- 单个条目在指定流上登记的纪元；撤回不登记纪元
+  -- 单个条目在指定流上开启的纪元；只有锚点开启纪元
   epochsIn : Entry * uta_hub_integrationRegistry`StreamKey -> set of nat
   epochsIn(e, sk) ==
     cases e:
       mk_Anchor(own, ep) -> if own = sk then {ep} else {},
-      mk_Plus(own, ep)   -> if own = sk then {ep} else {},
-      mk_Minus(-)        -> {}
+      others             -> {}
     end;
 
-  -- 指定流已登记过的全部纪元，其中最大者为当前纪元
+  -- 指定流已开启过的全部纪元，其中最大者为当前纪元
   -- REQ-3
   streamEpochs : Lineage * uta_hub_integrationRegistry`StreamKey -> set of nat
   streamEpochs(lg, sk) ==

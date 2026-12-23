@@ -120,12 +120,12 @@ module uta_hub_writeBoundary {
   type LaneKey = str
   type AdmitVerdict = | AdmitVerdict_Admitted | AdmitVerdict_LaneBlocked
   type WriteOutcome = | WriteOutcome_Absent | WriteOutcome_Accepted | WriteOutcome_Found | WriteOutcome_Rejected
-  type WaitStatus = | WaitStatus_Abandoned | WaitStatus_Waiting
-  type Barriered = { wait: WaitStatus, outcome: Vdm::Opt[WriteOutcome] }
+  type Settled = { outcome: WriteOutcome }
+  type SettledLate = { outcome: WriteOutcome }
+  type WriteStage = | WriteStage_Abandoned | WriteStage_Admitted | WriteStage_NotSent | WriteStage_Waiting | WriteStage_Settled(Settled) | WriteStage_SettledLate(SettledLate)
   type CancelHead = { target: AttemptId }
   type Normal = { lane: LaneKey }
   type Role = | Role_CancelHead(CancelHead) | Role_Normal(Normal)
-  type WriteStage = | WriteStage_Admitted | WriteStage_NotSent | WriteStage_Barriered(Barriered)
   type Attempt = { role: Role, stage: WriteStage }
   type Attempts = AttemptId -> Attempt
   type Boundary = { attempts: Attempts }
@@ -137,15 +137,19 @@ module uta_hub_writeBoundary {
     | expireUnbarriered({ a: AttemptId })
     | settleOutcome({ a: AttemptId, out: WriteOutcome })
     | abandonWaiting({ a: AttemptId })
+  type FnGraph_isNormal = Attempt -> bool
+  type FnGraph_hasBarrier = Attempt -> bool
   type FnGraph_laneOf = (Attempts, AttemptId) -> LaneKey
   type FnGraph_laneClear = (Attempts, LaneKey) -> bool
   type FnGraph_canCancel = (Attempts, AttemptId) -> bool
+  pure def isNormal(at: Attempt): bool = { val c1 = at.role; (match c1 { | Role_Normal(x2) => true | _ => false }) }
+  pure def hasBarrier(at: Attempt): bool = not((Set(WriteStage_Admitted, WriteStage_NotSent)).contains(at.stage))
   pure def laneIn(as: AttemptId -> Attempt, a: AttemptId): Vdm::Opt[LaneKey] = { val c1 = (as.get(a)).role; (match c1 { | Role_Normal(x2) => { val ln = x2.lane; Vdm::Some(ln) } | Role_CancelHead(x3) => { val t = x3.target; { val c4 = (as.get(t)).role; (match c4 { | Role_Normal(x5) => { val ln_1 = x5.lane; Vdm::Some(ln_1) } | _ => Vdm::Nil }) } } }) }
   pure def laneOf(as: Attempts, a: AttemptId): LaneKey = match laneIn(as, a) { | Some(o1) => o1 | Nil => List()[0] }
-  pure def occupies(at: Attempt): bool = (at.stage == WriteStage_Admitted) or (at.stage == WriteStage_Barriered({ wait: WaitStatus_Waiting, outcome: Vdm::Nil }))
+  pure def occupies(at: Attempt): bool = (Set(WriteStage_Admitted, WriteStage_Waiting)).contains(at.stage)
   pure def laneClear(as: Attempts, ln: LaneKey): bool = (as.keys()).forall(a => ((laneOf(as, a) == ln) implies not(occupies(as.get(a)))))
-  pure def isNormal(at: Attempt): bool = { val c1 = at.role; (match c1 { | Role_Normal(x2) => true | _ => false }) }
-  pure def canCancel(as: Attempts, target: AttemptId): bool = isNormal(as.get(target)) and (((as.get(target)).stage == WriteStage_Barriered({ wait: WaitStatus_Waiting, outcome: Vdm::Nil })) and not((as.keys()).exists(a => (not(isNormal(as.get(a))) and (occupies(as.get(a)) and (laneOf(as, a) == laneOf(as, target)))))))
+  pure def cancels(at: Attempt, target: AttemptId): bool = { val c1 = at.role; (match c1 { | Role_CancelHead(x2) => { val t = x2.target; (t == target) } | _ => false }) }
+  pure def canCancel(as: Attempts, target: AttemptId): bool = isNormal(as.get(target)) and (((as.get(target)).stage == WriteStage_Waiting) and not((as.keys()).exists(a => (cancels(as.get(a), target) and occupies(as.get(a))))))
 }
 module uta_observationStore {
   import retractable_delta as retractable_delta
@@ -170,7 +174,7 @@ module uta_observationStore {
   type FnGraph_streamEpochs = (Lineage, uta_hub_integrationRegistry::StreamKey) -> Set[int]
   type FnGraph_activeObservations = (Lineage, Set[PosId]) -> Set[PosId]
   pure def retractions(lg: PosId -> Entry): PosId -> PosId = ((lg.keys()).map(p => { val c4 = lg.get(p); (match c4 { | Entry_Minus(x5) => { val old = x5.target; Map(p -> old) } | _ => Map() }) })).fold(Map(), (acc1, m2) => acc1.keys().union(m2.keys()).mapBy(k3 => if (acc1.keys().contains(k3)) acc1.get(k3) else m2.get(k3)))
-  pure def epochsIn(e: Entry, sk: uta_hub_integrationRegistry::StreamKey): Set[int] = match e { | Entry_Anchor(x1) => { val own = x1.stream; val ep = x1.epoch; (if (own == sk) Set(ep) else Set()) } | Entry_Plus(x2) => { val own_1 = x2.stream; val ep_1 = x2.epoch; (if (own_1 == sk) Set(ep_1) else Set()) } | Entry_Minus(x3) => Set() }
+  pure def epochsIn(e: Entry, sk: uta_hub_integrationRegistry::StreamKey): Set[int] = match e { | Entry_Anchor(x1) => { val own = x1.stream; val ep = x1.epoch; (if (own == sk) Set(ep) else Set()) } | _ => Set() }
   pure def streamEpochs(lg: Lineage, sk: uta_hub_integrationRegistry::StreamKey): Set[int] = ((lg.keys()).map(p => epochsIn(lg.get(p), sk))).flatten()
   pure def isCurrentPlus(lg: Lineage, e: Entry): bool = match e { | Entry_Plus(x1) => { val own = x1.stream; val ep = x1.epoch; (streamEpochs(lg, own)).forall(other => (other <= ep)) } | _ => false }
   pure def activeObservations(lg: Lineage, compacted: Set[PosId]): Set[PosId] = retractable_delta::netActive((lg.keys()).filter(p => isCurrentPlus(lg, lg.get(p))), retractions(lg), compacted)
@@ -183,10 +187,11 @@ module uta_hub_approvalGate {
   type Ruling = | Ruling_Approved | Ruling_Rejected
   type CloseReason = | CloseReason_BasisLost | CloseReason_Expired | CloseReason_Unsupported | CloseReason_Withdrawn
   type DecideVerdict = | DecideVerdict_Recorded | DecideVerdict_TicketClosed | DecideVerdict_VersionConflict
-  type Closed = { reason: CloseReason }
-  type Released = { attempt: uta_hub_writeBoundary::AttemptId }
-  type TicketStage = | TicketStage_Approved | TicketStage_Declined | TicketStage_Drafting | TicketStage_Submitted | TicketStage_Closed(Closed) | TicketStage_Released(Released)
-  type Ticket = { ver: int, basis: Set[uta_observationStore::PosId], draft: envelope_mapping::EnvelopeDraft, stage: TicketStage }
+  type OpenStage = | OpenStage_Approved | OpenStage_Drafting | OpenStage_Submitted
+  type ClosedTicket = { reason: CloseReason, basis: Set[uta_observationStore::PosId] }
+  type OpenTicket = { ver: int, basis: Set[uta_observationStore::PosId], draft: envelope_mapping::EnvelopeDraft, stage: OpenStage }
+  type ReleasedTicket = { attempt: uta_hub_writeBoundary::AttemptId, basis: Set[uta_observationStore::PosId] }
+  type Ticket = | Ticket_Declined | Ticket_ClosedTicket(ClosedTicket) | Ticket_OpenTicket(OpenTicket) | Ticket_ReleasedTicket(ReleasedTicket)
   type Tickets = { tickets: TicketId -> Ticket }
   pure val initial: Tickets = { tickets: Map() }
   type Call =
@@ -196,10 +201,10 @@ module uta_hub_approvalGate {
     | decideTicket({ t: TicketId, expectVer: int, rl: Ruling, result: DecideVerdict })
     | recordRelease({ t: TicketId, att: uta_hub_writeBoundary::AttemptId, draft: envelope_mapping::EnvelopeDraft })
     | closeTicket({ t: TicketId, reason: CloseReason })
-  type FnGraph_isOpen = TicketStage -> bool
-  type FnGraph_releasedAttempts = TicketStage -> Set[uta_hub_writeBoundary::AttemptId]
-  pure def isOpen(stage: TicketStage): bool = (Set(TicketStage_Drafting, TicketStage_Submitted, TicketStage_Approved)).contains(stage)
-  pure def releasedAttempts(stage: TicketStage): Set[uta_hub_writeBoundary::AttemptId] = match stage { | TicketStage_Released(x1) => { val att = x1.attempt; Set(att) } | _ => Set() }
+  type FnGraph_isOpen = Ticket -> bool
+  type FnGraph_releasedAttempts = Ticket -> Set[uta_hub_writeBoundary::AttemptId]
+  pure def isOpen(tk: Ticket): bool = match tk { | Ticket_OpenTicket(x1) => true | _ => false }
+  pure def releasedAttempts(tk: Ticket): Set[uta_hub_writeBoundary::AttemptId] = match tk { | Ticket_ReleasedTicket(x1) => { val att = x1.attempt; Set(att) } | _ => Set() }
 }
 module uta_hub_effectGateway {
   import combinator_algebra as combinator_algebra

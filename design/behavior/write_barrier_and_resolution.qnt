@@ -9,7 +9,7 @@
 // 崩溃环境 participant_crashEnv，以及契约模块
 // uta_hub_integrationRegistry、uta_observationStore、uta_hub_writeBoundary；
 // 正常写与撤单均沿“准入绑定信封草稿 → 在线能力与信封门禁核查 → 落持久屏障 → 发出在途信封 → 场所执行 → 回执或观察回报/取证收敛”顺接，
-// 先后仅来自延迟线上的值，不为实体记录阶段或进度。
+// 各步先后仅来自延迟线上的值；写尝试的处境由写边界契约持有，本模块不另记。
 module write_barrier_and_resolution {
   import contract.* from "../.gen/contract"
   import Vdm.* from "../.gen/contract"
@@ -94,27 +94,27 @@ module write_barrier_and_resolution {
   def streamOpened: bool = Obs::streamEpochs(obs.log, REPORT_STREAM) != Set()
 
   // 写尝试在写边界中的处境
-  pure def barrierOf(s: WB::Boundary, a: WB::AttemptId): Opt[WB::Barriered] =
-    if (not(a.in(s.attempts.keys()))) Nil
-    else match s.attempts.get(a).stage {
-      | WriteStage_Barriered(b) => Some(b)
-      | _ => Nil
-    }
-  pure def outcomeOf(s: WB::Boundary, a: WB::AttemptId): Opt[WB::WriteOutcome] =
-    match barrierOf(s, a) {
-      | Some(b) => b.outcome
-      | Nil => Nil
-    }
-  pure def isBarriered(s: WB::Boundary, a: WB::AttemptId): bool = barrierOf(s, a) != Nil
-  pure def isUnsettled(s: WB::Boundary, a: WB::AttemptId): bool = isBarriered(s, a) and outcomeOf(s, a) == Nil
-  pure def isWaitingOn(s: WB::Boundary, a: WB::AttemptId): bool =
-    barrierOf(s, a) == Some({ wait: WB::WaitStatus_Waiting, outcome: Nil })
-  pure def isAbandoned(s: WB::Boundary, a: WB::AttemptId): bool = match barrierOf(s, a) {
-    | Some(b) => b.wait == WB::WaitStatus_Abandoned
-    | Nil => false
-  }
   pure def stageIs(s: WB::Boundary, a: WB::AttemptId, stage: WB::WriteStage): bool =
     a.in(s.attempts.keys()) and s.attempts.get(a).stage == stage
+  pure def outcomeOf(s: WB::Boundary, a: WB::AttemptId): Opt[WB::WriteOutcome] =
+    if (not(a.in(s.attempts.keys()))) Nil
+    else match s.attempts.get(a).stage {
+      | WriteStage_Settled(x) => Some(x.outcome)
+      | WriteStage_SettledLate(x) => Some(x.outcome)
+      | _ => Nil
+    }
+  pure def isBarriered(s: WB::Boundary, a: WB::AttemptId): bool =
+    a.in(s.attempts.keys()) and WB::hasBarrier(s.attempts.get(a))
+  pure def isWaitingOn(s: WB::Boundary, a: WB::AttemptId): bool = stageIs(s, a, WB::WriteStage_Waiting)
+  pure def isUnsettled(s: WB::Boundary, a: WB::AttemptId): bool =
+    isWaitingOn(s, a) or stageIs(s, a, WB::WriteStage_Abandoned)
+  pure def isAbandoned(s: WB::Boundary, a: WB::AttemptId): bool =
+    a.in(s.attempts.keys()) and
+    match s.attempts.get(a).stage {
+      | WriteStage_Abandoned => true
+      | WriteStage_SettledLate(_) => true
+      | _ => false
+    }
   // 撤单头到其目标的映射
   pure def cancelTargets(s: WB::Boundary): WB::AttemptId -> WB::AttemptId =
     s.attempts.keys().map(a => match s.attempts.get(a).role {
@@ -178,13 +178,12 @@ module write_barrier_and_resolution {
             if (a.result == WB::AdmitVerdict_Admitted)
               { attempts: s.attempts.put(a.a, { role: WB::Role_CancelHead({ target: a.target }), stage: WB::WriteStage_Admitted }) }
             else s
-        | recordBarrier(a) => withStage(s, a.a, WB::WriteStage_Barriered({ wait: WB::WaitStatus_Waiting, outcome: Nil }))
+        | recordBarrier(a) => withStage(s, a.a, WB::WriteStage_Waiting)
         | expireUnbarriered(a) => withStage(s, a.a, WB::WriteStage_NotSent)
-        | settleOutcome(a) => match barrierOf(s, a.a) {
-            | Some(b) => withStage(s, a.a, WB::WriteStage_Barriered({ ...b, outcome: Some(a.out) }))
-            | Nil => s
-          }
-        | abandonWaiting(a) => withStage(s, a.a, WB::WriteStage_Barriered({ wait: WB::WaitStatus_Abandoned, outcome: Nil }))
+        | settleOutcome(a) =>
+            if (isWaitingOn(s, a.a)) withStage(s, a.a, WB::WriteStage_Settled({ outcome: a.out }))
+            else withStage(s, a.a, WB::WriteStage_SettledLate({ outcome: a.out }))
+        | abandonWaiting(a) => withStage(s, a.a, WB::WriteStage_Abandoned)
       }
     | _ => s
   }

@@ -6,7 +6,7 @@
 // 盒子：上游接入 upstream、断点挂起提交方 proposer、外部裁决系统 approver（审批逻辑在 UTA 之外，UTA 仅提供执行断点）、中枢放行门 hub、日志裁剪器 compactor，
 // 契约模块 uta_hub_integrationRegistry、uta_observationStore、uta_hub_approvalGate、uta_hub_writeBoundary；
 // 执行断点与放行是一串顺接的步骤（proposeTicket → submitForApproval → ruleOnTicket → checkReleaseCap → pinTicketBasis → admitWriteAttempt → finalizeRelease → releaseBasisPin），
-// 每一步从输入线取值、调用端口、把凭据与获准信封草稿放到下一步的输入线上。每个 var 是一条带延迟的线；先后只来自线上的值，不记阶段枚举。
+// 每一步从输入线取值、调用端口、把凭据与获准信封草稿放到下一步的输入线上。每个 var 是一条带延迟的线；各步先后只来自传递线上的值，单据处境由放行门契约持有，本模块不另记。
 module retraction_and_release_gate {
   import contract.* from "../.gen/contract"
   import Vdm.* from "../.gen/contract"
@@ -52,7 +52,7 @@ module retraction_and_release_gate {
   var gate: Gate::Tickets // 审批与放行门单据状态
   var wb: Wb::Boundary // 外部写边界
 
-  // 在途与顺接传递线（无阶段枚举，先后只来自线上有没有值）
+  // 在途与顺接传递线（各步先后只来自线上有没有值）
   var inflightApprovals: Set[(Gate::TicketId, int)] // 在途审批请求（单据与预期版本）
   var deferredByDisconnect: Set[Gate::TicketId] // 因上游瞬断暂挂待重连的单据
   var toCloseUnsupported: Set[Gate::TicketId] // 在线判定不支持待关闭的单据
@@ -89,19 +89,50 @@ module retraction_and_release_gate {
     obs.pins.keys().fold(Set(), (acc, pid) => acc.union(obs.pins.get(pid)))
 
   // 单据处境
-  def stageIs(t: Gate::TicketId, stage: Gate::TicketStage): bool =
-    t.in(gate.tickets.keys()) and gate.tickets.get(t).stage == stage
-  def isDrafting(t: Gate::TicketId): bool = stageIs(t, Gate::TicketStage_Drafting)
-  def isSubmitted(t: Gate::TicketId): bool = stageIs(t, Gate::TicketStage_Submitted)
-  def isApproved(t: Gate::TicketId): bool = stageIs(t, Gate::TicketStage_Approved)
-  def closedFor(t: Gate::TicketId, reason: Gate::CloseReason): bool =
-    stageIs(t, Gate::TicketStage_Closed({ reason: reason }))
-  def attemptsReleasedBy(t: Gate::TicketId): Set[Wb::AttemptId] =
-    if (t.in(gate.tickets.keys())) Gate::releasedAttempts(gate.tickets.get(t).stage) else Set()
-
-  def basisValid(t: Gate::TicketId): bool =
+  def stageIs(t: Gate::TicketId, stage: Gate::OpenStage): bool =
     t.in(gate.tickets.keys()) and
-    Delta::basisSound(activePos, gate.tickets.get(t).basis)
+    match gate.tickets.get(t) {
+      | Ticket_OpenTicket(x) => x.stage == stage
+      | _ => false
+    }
+  def isDrafting(t: Gate::TicketId): bool = stageIs(t, Gate::OpenStage_Drafting)
+  def isSubmitted(t: Gate::TicketId): bool = stageIs(t, Gate::OpenStage_Submitted)
+  def isApproved(t: Gate::TicketId): bool = stageIs(t, Gate::OpenStage_Approved)
+  def closedFor(t: Gate::TicketId, reason: Gate::CloseReason): bool =
+    t.in(gate.tickets.keys()) and
+    match gate.tickets.get(t) {
+      | Ticket_ClosedTicket(x) => x.reason == reason
+      | _ => false
+    }
+  def attemptsReleasedBy(t: Gate::TicketId): Set[Wb::AttemptId] =
+    if (t.in(gate.tickets.keys())) Gate::releasedAttempts(gate.tickets.get(t)) else Set()
+
+  // 未终结单据的当前版本与草稿
+  pure def openPart(s: Gate::Tickets, t: Gate::TicketId): Opt[Gate::OpenTicket] =
+    if (not(t.in(s.tickets.keys()))) Nil
+    else match s.tickets.get(t) {
+      | Ticket_OpenTicket(x) => Some(x)
+      | _ => Nil
+    }
+  def verOf(t: Gate::TicketId): int = match openPart(gate, t) {
+    | Some(x) => x.ver
+    | Nil => 0
+  }
+  def carriesDraft(t: Gate::TicketId, draft: Env::EnvelopeDraft): bool = match openPart(gate, t) {
+    | Some(x) => x.draft == draft
+    | Nil => false
+  }
+  // 单据所据的观察位点；外部裁决拒绝的单据不保留依据
+  pure def basisIn(s: Gate::Tickets, t: Gate::TicketId): Set[Obs::PosId] =
+    if (not(t.in(s.tickets.keys()))) Set()
+    else match s.tickets.get(t) {
+      | Ticket_OpenTicket(x) => x.basis
+      | Ticket_ReleasedTicket(x) => x.basis
+      | Ticket_ClosedTicket(x) => x.basis
+      | Ticket_Declined => Set()
+    }
+
+  def basisValid(t: Gate::TicketId): bool = Delta::basisSound(activePos, basisIn(gate, t))
 
   def inAdmitOrRelease(t: Gate::TicketId): bool =
     toAdmit.exists(p => p._1 == t) or
@@ -146,30 +177,36 @@ module retraction_and_release_gate {
     | _ => s
   }
 
-  pure def withTicketStage(s: Gate::Tickets, t: Gate::TicketId, stage: Gate::TicketStage): Gate::Tickets =
-    { tickets: s.tickets.put(t, { ...s.tickets.get(t), stage: stage }) }
+  pure def withTicket(s: Gate::Tickets, t: Gate::TicketId, tk: Gate::Ticket): Gate::Tickets =
+    { tickets: s.tickets.put(t, tk) }
+  pure def withOpenStage(s: Gate::Tickets, t: Gate::TicketId, stage: Gate::OpenStage): Gate::Tickets =
+    match openPart(s, t) {
+      | Some(x) => withTicket(s, t, Gate::Ticket_OpenTicket({ ...x, stage: stage }))
+      | Nil => s
+    }
 
   pure def gateAfter(s: Gate::Tickets, call: Call): Gate::Tickets = match call {
     | uta_hub_approvalGate(op) => match op {
-        | draftTicket(a) => {
-            tickets: s.tickets.put(a.t, { ver: 1, basis: a.basis, draft: a.draft, stage: Gate::TicketStage_Drafting }),
+        | draftTicket(a) => withTicket(s, a.t, Gate::Ticket_OpenTicket({
+            ver: 1, basis: a.basis, draft: a.draft, stage: Gate::OpenStage_Drafting,
+          }))
+        | reviseTicket(a) => match openPart(s, a.t) {
+            | Some(x) => withTicket(s, a.t, Gate::Ticket_OpenTicket({
+                ver: x.ver + 1, basis: a.newBasis, draft: a.newDraft, stage: Gate::OpenStage_Drafting,
+              }))
+            | Nil => s
           }
-        | reviseTicket(a) => {
-            tickets: s.tickets.put(a.t, {
-              ver: s.tickets.get(a.t).ver + 1, basis: a.newBasis, draft: a.newDraft, stage: Gate::TicketStage_Drafting,
-            }),
-          }
-        | submitTicket(a) => withTicketStage(s, a.t, Gate::TicketStage_Submitted)
+        | submitTicket(a) => withOpenStage(s, a.t, Gate::OpenStage_Submitted)
         | decideTicket(a) => match a.result {
             | DecideVerdict_Recorded => match a.rl {
-                | Ruling_Approved => withTicketStage(s, a.t, Gate::TicketStage_Approved)
-                | Ruling_Rejected => withTicketStage(s, a.t, Gate::TicketStage_Declined)
+                | Ruling_Approved => withOpenStage(s, a.t, Gate::OpenStage_Approved)
+                | Ruling_Rejected => withTicket(s, a.t, Gate::Ticket_Declined)
               }
             | DecideVerdict_VersionConflict => s
             | DecideVerdict_TicketClosed => s
           }
-        | recordRelease(a) => withTicketStage(s, a.t, Gate::TicketStage_Released({ attempt: a.att }))
-        | closeTicket(a) => withTicketStage(s, a.t, Gate::TicketStage_Closed({ reason: a.reason }))
+        | recordRelease(a) => withTicket(s, a.t, Gate::Ticket_ReleasedTicket({ attempt: a.att, basis: basisIn(s, a.t) }))
+        | closeTicket(a) => withTicket(s, a.t, Gate::Ticket_ClosedTicket({ reason: a.reason, basis: basisIn(s, a.t) }))
       }
     | _ => s
   }
@@ -302,7 +339,7 @@ module retraction_and_release_gate {
   // 并发修订单据：REQ-1、REQ-2：在获批与关闭前递增版本并替换观察依据与信封草稿，撤销旧版送审状态。
   action reviseDraft(t: Gate::TicketId, p: Obs::PosId, newDraft: Env::EnvelopeDraft): bool = all {
     isDrafting(t) or isSubmitted(t),
-    gate.tickets.get(t).ver < 3,
+    verOf(t) < 3,
     p.in(activePos),
     inflightApprovals' = inflightApprovals,
     hubWiresUnchanged,
@@ -312,7 +349,7 @@ module retraction_and_release_gate {
   // 送审当前版本：REQ-1：登记当前最新版本为送审版本，并将 (t, expectVer) 放入在途审批线。
   action submitForApproval(t: Gate::TicketId): bool = all {
     isDrafting(t),
-    val ver = gate.tickets.get(t).ver
+    val ver = verOf(t)
     all {
       inflightApprovals' = inflightApprovals.union(Set((t, ver))),
       hubWiresUnchanged,
@@ -334,8 +371,8 @@ module retraction_and_release_gate {
     (t, expectVer).in(inflightApprovals),
     t.in(gate.tickets.keys()),
     val res =
-      if (not(Gate::isOpen(gate.tickets.get(t).stage))) Gate::DecideVerdict_TicketClosed
-      else if (isSubmitted(t) and gate.tickets.get(t).ver == expectVer) Gate::DecideVerdict_Recorded
+      if (not(Gate::isOpen(gate.tickets.get(t)))) Gate::DecideVerdict_TicketClosed
+      else if (isSubmitted(t) and verOf(t) == expectVer) Gate::DecideVerdict_Recorded
       else Gate::DecideVerdict_VersionConflict
     all {
       inflightApprovals' = inflightApprovals.exclude(Set((t, expectVer))),
@@ -376,16 +413,16 @@ module retraction_and_release_gate {
     basisValid(t),
     evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available,
     not(pid.in(obs.pins.keys())),
-    val draft = gate.tickets.get(t).draft
+    val drafts = DRAFTS.filter(d => carriesDraft(t, d))
     all {
       inflightApprovals' = inflightApprovals,
       deferredByDisconnect' = deferredByDisconnect,
       toCloseUnsupported' = toCloseUnsupported,
       toPin' = toPin.exclude(Set(t)),
-      toAdmit' = toAdmit.union(Set((t, pid, draft))),
+      toAdmit' = toAdmit.union(drafts.map(d => (t, pid, d))),
       toRecordRelease' = toRecordRelease,
       toUnpin' = toUnpin,
-      commit(uta_observationStore(Obs::pinBasis({ pid: pid, basis: gate.tickets.get(t).basis }))),
+      commit(uta_observationStore(Obs::pinBasis({ pid: pid, basis: basisIn(gate, t) }))),
     }
   }
 
@@ -429,7 +466,7 @@ module retraction_and_release_gate {
     (t, pid, a, draft).in(toRecordRelease),
     isApproved(t),
     basisValid(t),
-    draft == gate.tickets.get(t).draft,
+    carriesDraft(t, draft),
     evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available,
     inflightApprovals' = inflightApprovals,
     deferredByDisconnect' = deferredByDisconnect,
@@ -611,27 +648,21 @@ module retraction_and_release_gate {
   // 已放行尝试必已准入写边界且在途放行草稿与获批信封一致：REQ-1、REQ-2：凡已放行单据记下的尝试必已登记于写边界，且待准入与待记放行线携带的信封草稿始终与单据当前草稿一致。
   val releasedMatchesLatestAndAdmitted =
     gate.tickets.keys().forall(t => attemptsReleasedBy(t).subseteq(wb.attempts.keys())) and
-    toAdmit.forall(p =>
-      p._1.in(gate.tickets.keys()) and
-      p._3 == gate.tickets.get(p._1).draft
-    ) and
-    toRecordRelease.forall(r =>
-      r._1.in(gate.tickets.keys()) and
-      r._4 == gate.tickets.get(r._1).draft
-    )
+    toAdmit.forall(p => carriesDraft(p._1, p._3)) and
+    toRecordRelease.forall(r => carriesDraft(r._1, r._4))
 
   // 放行在途单据的观察依据全程受钉住保护且未被裁剪：REQ-1：凡处于待准入或待记放行在途的单据，其钉住凭据仍在 obs.pins 中覆盖单据依据且未被 obs.compacted 裁剪。
   val inflightReleaseBasisPinnedAndUncompacted =
     toAdmit.forall(p =>
-      p._1.in(gate.tickets.keys()) and
+      isApproved(p._1) and
       p._2.in(obs.pins.keys()) and
-      gate.tickets.get(p._1).basis.subseteq(obs.pins.get(p._2)) and
+      basisIn(gate, p._1).subseteq(obs.pins.get(p._2)) and
       obs.pins.get(p._2).intersect(obs.compacted) == Set()
     ) and
     toRecordRelease.forall(r =>
-      r._1.in(gate.tickets.keys()) and
+      isApproved(r._1) and
       r._2.in(obs.pins.keys()) and
-      gate.tickets.get(r._1).basis.subseteq(obs.pins.get(r._2)) and
+      basisIn(gate, r._1).subseteq(obs.pins.get(r._2)) and
       obs.pins.get(r._2).intersect(obs.compacted) == Set()
     )
 
@@ -705,7 +736,7 @@ module retraction_and_release_gate {
             a.result == Gate::DecideVerdict_VersionConflict and
             a.rl == Gate::Ruling_Approved and
             isSubmitted(a.t) and
-            a.expectVer < gate.tickets.get(a.t).ver
+            a.expectVer < verOf(a.t)
         | _ => false
       }
     | _ => false
@@ -716,7 +747,7 @@ module retraction_and_release_gate {
   val witnessRetractedBasisClosesApprovedTicket =
     gate.tickets.keys().exists(t =>
       closedFor(t, Gate::CloseReason_BasisLost) and
-      retractionOf.keys().exists(m => retractionOf.get(m).in(gate.tickets.get(t).basis))
+      retractionOf.keys().exists(m => retractionOf.get(m).in(basisIn(gate, t)))
     )
   pure val maxSteps_witnessRetractedBasisClosesApprovedTicket = 40
 
@@ -754,7 +785,7 @@ module retraction_and_release_gate {
   val witnessMinusAfterReleaseKeepsEffectIntact =
     gate.tickets.keys().exists(t =>
       attemptsReleasedBy(t).exists(a => a.in(wb.attempts.keys())) and
-      retractionOf.keys().exists(m => retractionOf.get(m).in(gate.tickets.get(t).basis))
+      retractionOf.keys().exists(m => retractionOf.get(m).in(basisIn(gate, t)))
     )
   pure val maxSteps_witnessMinusAfterReleaseKeepsEffectIntact = 65
 
@@ -792,7 +823,7 @@ module retraction_and_release_gate {
     | uta_hub_approvalGate(op) => match op {
         | decideTicket(a) =>
             a.result == Gate::DecideVerdict_TicketClosed and
-            not(Gate::isOpen(gate.tickets.get(a.t).stage))
+            not(Gate::isOpen(gate.tickets.get(a.t)))
         | _ => false
       }
     | _ => false
