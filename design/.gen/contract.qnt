@@ -160,9 +160,11 @@ module uta_observationStore {
   type Minus = { target: PosId }
   type Plus = { stream: uta_hub_integrationRegistry::StreamKey, epoch: int }
   type Entry = | Entry_Anchor(Anchor) | Entry_Minus(Minus) | Entry_Plus(Plus)
-  type Lineage = PosId -> Entry
-  type Journal = { log: Lineage, compacted: Set[PosId], pins: PinId -> Set[PosId] }
-  pure val initial: Journal = { log: Map(), compacted: Set(), pins: Map() }
+  type Retention = | Retention_Compacted | Retention_Retained
+  type LogRecord = { entry: Entry, retention: Retention }
+  type Lineage = PosId -> LogRecord
+  type Journal = { log: Lineage, pins: PinId -> Set[PosId] }
+  pure val initial: Journal = { log: Map(), pins: Map() }
   type Call =
     | openEpoch({ sk: uta_hub_integrationRegistry::StreamKey, nextEpoch: int, gapPos: PosId })
     | appendPlus({ sk: uta_hub_integrationRegistry::StreamKey, epoch: int, pos: PosId })
@@ -170,14 +172,16 @@ module uta_observationStore {
     | pinBasis({ pid: PinId, basis: Set[PosId] })
     | unpinBasis({ pid: PinId })
     | compactObs({ targets: Set[PosId] })
-  type FnGraph_retractions = (PosId -> Entry) -> PosId -> PosId
+  type FnGraph_retractions = (PosId -> LogRecord) -> PosId -> PosId
+  type FnGraph_compactedPositions = (PosId -> LogRecord) -> Set[PosId]
   type FnGraph_streamEpochs = (Lineage, uta_hub_integrationRegistry::StreamKey) -> Set[int]
-  type FnGraph_activeObservations = (Lineage, Set[PosId]) -> Set[PosId]
-  pure def retractions(lg: PosId -> Entry): PosId -> PosId = ((lg.keys()).map(p => { val c4 = lg.get(p); (match c4 { | Entry_Minus(x5) => { val old = x5.target; Map(p -> old) } | _ => Map() }) })).fold(Map(), (acc1, m2) => acc1.keys().union(m2.keys()).mapBy(k3 => if (acc1.keys().contains(k3)) acc1.get(k3) else m2.get(k3)))
+  type FnGraph_activeObservations = Lineage -> Set[PosId]
+  pure def retractions(lg: PosId -> LogRecord): PosId -> PosId = ((lg.keys()).map(p => { val c4 = (lg.get(p)).entry; (match c4 { | Entry_Minus(x5) => { val old = x5.target; Map(p -> old) } | _ => Map() }) })).fold(Map(), (acc1, m2) => acc1.keys().union(m2.keys()).mapBy(k3 => if (acc1.keys().contains(k3)) acc1.get(k3) else m2.get(k3)))
+  pure def compactedPositions(lg: PosId -> LogRecord): Set[PosId] = (lg.keys()).filter(p => (lg.get(p)).retention == Retention_Compacted)
   pure def epochsIn(e: Entry, sk: uta_hub_integrationRegistry::StreamKey): Set[int] = match e { | Entry_Anchor(x1) => { val own = x1.stream; val ep = x1.epoch; (if (own == sk) Set(ep) else Set()) } | _ => Set() }
-  pure def streamEpochs(lg: Lineage, sk: uta_hub_integrationRegistry::StreamKey): Set[int] = ((lg.keys()).map(p => epochsIn(lg.get(p), sk))).flatten()
+  pure def streamEpochs(lg: Lineage, sk: uta_hub_integrationRegistry::StreamKey): Set[int] = ((lg.keys()).map(p => epochsIn((lg.get(p)).entry, sk))).flatten()
   pure def isCurrentPlus(lg: Lineage, e: Entry): bool = match e { | Entry_Plus(x1) => { val own = x1.stream; val ep = x1.epoch; (streamEpochs(lg, own)).forall(other => (other <= ep)) } | _ => false }
-  pure def activeObservations(lg: Lineage, compacted: Set[PosId]): Set[PosId] = retractable_delta::netActive((lg.keys()).filter(p => isCurrentPlus(lg, lg.get(p))), retractions(lg), compacted)
+  pure def activeObservations(lg: Lineage): Set[PosId] = retractable_delta::netActive((lg.keys()).filter(p => isCurrentPlus(lg, (lg.get(p)).entry)), retractions(lg), compactedPositions(lg))
 }
 module uta_hub_approvalGate {
   import envelope_mapping as envelope_mapping
