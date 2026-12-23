@@ -9,7 +9,7 @@
 // 崩溃环境 participant_crashEnv，以及契约模块
 // uta_hub_integrationRegistry、uta_observationStore、uta_hub_writeBoundary；
 // 正常写与撤单均沿“准入绑定信封草稿 → 在线能力与信封门禁核查 → 落持久屏障 → 发出在途信封 → 场所执行 → 回执或观察回报/取证收敛”顺接，
-// 各步先后仅来自延迟线上的值；写尝试的处境由写边界契约持有，本模块不另记。
+// 各步先后来自延迟线上的值与写边界契约持有的写尝试处境，本模块不另记处境。
 module write_barrier_and_resolution {
   import contract.* from "../.gen/contract"
   import Vdm.* from "../.gen/contract"
@@ -156,10 +156,12 @@ module write_barrier_and_resolution {
     | _ => s
   }
 
+  pure def retained(e: Obs::Entry): Obs::LogRecord = { entry: e, retention: Obs::Retention_Retained }
+
   pure def obsAfter(s: Obs::Journal, call: Call): Obs::Journal = match call {
     | uta_observationStore(op) => match op {
-        | openEpoch(a) => { ...s, log: s.log.put(a.gapPos, Obs::Entry_Anchor({ stream: a.sk, epoch: a.nextEpoch })) }
-        | appendPlus(a) => { ...s, log: s.log.put(a.pos, Obs::Entry_Plus({ stream: a.sk, epoch: a.epoch })) }
+        | openEpoch(a) => { ...s, log: s.log.put(a.gapPos, retained(Obs::Entry_Anchor({ stream: a.sk, epoch: a.nextEpoch }))) }
+        | appendPlus(a) => { ...s, log: s.log.put(a.pos, retained(Obs::Entry_Plus({ stream: a.sk, epoch: a.epoch }))) }
         | _ => s
       }
     | _ => s
@@ -488,7 +490,7 @@ module write_barrier_and_resolution {
 
   // 凭观察回报归因收敛：REQ-1、REQ-3：即使曾发生崩溃、丢回执、CancelHead 或 Abandon，仍凭当前纪元净有效观察回报诚实收敛为 Found 或 Rejected。
   action hubReconcileFromObs(pos: Obs::PosId): bool = all {
-    pos.in(Obs::activeObservations(obs.log, obs.compacted)),
+    pos.in(Obs::activeObservations(obs.log)),
     pos.in(obsReportPayload.keys()),
     val payload = obsReportPayload.get(pos)
     val a = payload._1
@@ -783,7 +785,7 @@ module write_barrier_and_resolution {
       not(isAbandoned(wb, a)) and
       a.in(venueTruth.keys()) and
       venueTruth.get(a) == "Executed" and
-      Obs::activeObservations(obs.log, obs.compacted).exists(p => p.in(obsReportPayload.keys()) and obsReportPayload.get(p)._1 == a)
+      Obs::activeObservations(obs.log).exists(p => p.in(obsReportPayload.keys()) and obsReportPayload.get(p)._1 == a)
     )
   pure val maxSteps_witnessCrashAfterBarrierReconcilesFound = 50
 
@@ -797,7 +799,7 @@ module write_barrier_and_resolution {
       orig.in(venueTruth.keys()) and
       venueTruth.get(orig) == "Executed" and
       outcomeOf(wb, orig) == Some(WB::WriteOutcome_Found) and
-      Obs::activeObservations(obs.log, obs.compacted).exists(p => p.in(obsReportPayload.keys()) and obsReportPayload.get(p)._1 == orig)
+      Obs::activeObservations(obs.log).exists(p => p.in(obsReportPayload.keys()) and obsReportPayload.get(p)._1 == orig)
     )
   pure val maxSteps_witnessCancelHeadAcceptedWhileOriginalExecuted = 90
 
@@ -807,7 +809,7 @@ module write_barrier_and_resolution {
       WB::isNormal(wb.attempts.get(oldA)) and
       lastCall == uta_hub_writeBoundary(WB::settleOutcome({ a: oldA, out: WB::WriteOutcome_Found })) and
       outcomeOf(wb, oldA) == Some(WB::WriteOutcome_Found) and
-      Obs::activeObservations(obs.log, obs.compacted).exists(p => p.in(obsReportPayload.keys()) and obsReportPayload.get(p)._1 == oldA) and
+      Obs::activeObservations(obs.log).exists(p => p.in(obsReportPayload.keys()) and obsReportPayload.get(p)._1 == oldA) and
       wb.attempts.keys().exists(newA =>
         newA != oldA and
         WB::laneOf(wb.attempts, newA) == WB::laneOf(wb.attempts, oldA) and

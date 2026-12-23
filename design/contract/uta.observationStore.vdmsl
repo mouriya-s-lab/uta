@@ -13,11 +13,12 @@ imports
       basisSound : (set of token) * (set of token) -> bool renamed basisSound
 exports
   types
-    PosId; PinId; struct Entry; Lineage
+    PosId; PinId; struct Entry; struct Retention; struct LogRecord; Lineage
   functions
-    retractions : map PosId to Entry -> map PosId to PosId;
+    retractions : map PosId to LogRecord -> map PosId to PosId;
+    compactedPositions : map PosId to LogRecord -> set of PosId;
     streamEpochs : Lineage * uta_hub_integrationRegistry`StreamKey -> set of nat;
-    activeObservations : Lineage * (set of PosId) -> set of PosId
+    activeObservations : Lineage -> set of PosId
   operations
     openEpoch : uta_hub_integrationRegistry`StreamKey * nat * PosId ==> ();
     appendPlus : uta_hub_integrationRegistry`StreamKey * nat * PosId ==> ();
@@ -43,34 +44,46 @@ types
     target : PosId;
   -- 日志条目：一个位点恰为锚点、正向观察或撤回之一
   Entry = Anchor | Plus | Minus;
+  -- 保留期处境：Retained=仍在保留期内，Compacted=已裁剪，位点与条目留作撤回与越界判定
+  Retention = <Retained> | <Compacted>;
+  -- 日志记录：一个位点的条目与它的保留期处境
+  LogRecord ::
+    entry     : Entry
+    retention : Retention;
 
-  -- 观察日志：位点到条目；撤回关系须合法，每条正向观察所属纪元须已开启，同一流同一纪元只开启一次
+  -- 观察日志：位点到日志记录；撤回关系须合法，每条正向观察所属纪元须已开启，同一流同一纪元只开启一次
   -- REQ-1
   -- REQ-3
-  Lineage = map PosId to Entry
+  Lineage = map PosId to LogRecord
   inv lg ==
     validRetractions(plusPositions(lg), retractions(lg)) and
     (forall p in set dom lg &
-       cases lg(p):
-         mk_Plus(sk, ep)   -> mk_Anchor(sk, ep) in set rng lg,
-         mk_Anchor(-, -)   -> forall q in set dom lg & lg(q) = lg(p) => q = p,
+       cases lg(p).entry:
+         mk_Plus(sk, ep)   -> exists q in set dom lg & lg(q).entry = mk_Anchor(sk, ep),
+         mk_Anchor(-, -)   -> forall q in set dom lg & lg(q).entry = lg(p).entry => q = p,
          mk_Minus(-)       -> true
        end);
 
 functions
   -- 撤回关系：撤回位点到被撤回的正向位点
   -- REQ-1
-  retractions : map PosId to Entry -> map PosId to PosId
+  retractions : map PosId to LogRecord -> map PosId to PosId
   retractions(lg) ==
-    merge { cases lg(p):
+    merge { cases lg(p).entry:
               mk_Minus(old) -> {p |-> old},
               others        -> {|->}
             end | p in set dom lg };
 
   -- 全部正向观察位点，不论是否已撤回或已裁剪
-  plusPositions : map PosId to Entry -> set of PosId
+  plusPositions : map PosId to LogRecord -> set of PosId
   plusPositions(lg) ==
-    { p | p in set dom lg & cases lg(p): mk_Plus(-, -) -> true, others -> false end };
+    { p | p in set dom lg & cases lg(p).entry: mk_Plus(-, -) -> true, others -> false end };
+
+  -- 全部已裁剪位点
+  -- REQ-1
+  compactedPositions : map PosId to LogRecord -> set of PosId
+  compactedPositions(lg) ==
+    { p | p in set dom lg & lg(p).retention = <Compacted> };
 
   -- 单个条目在指定流上开启的纪元；只有锚点开启纪元
   epochsIn : Entry * uta_hub_integrationRegistry`StreamKey -> set of nat
@@ -84,7 +97,7 @@ functions
   -- REQ-3
   streamEpochs : Lineage * uta_hub_integrationRegistry`StreamKey -> set of nat
   streamEpochs(lg, sk) ==
-    dunion { epochsIn(lg(p), sk) | p in set dom lg };
+    dunion { epochsIn(lg(p).entry, sk) | p in set dom lg };
 
   -- 条目是否为其所属流当前纪元的正向观察
   isCurrentPlus : Lineage * Entry -> bool
@@ -97,20 +110,18 @@ functions
   -- 净有效观察：各流当前纪元中未被撤回且未被裁剪的正向位点
   -- REQ-1
   -- REQ-3
-  activeObservations : Lineage * (set of PosId) -> set of PosId
-  activeObservations(lg, compacted) ==
-    netActive({ p | p in set dom lg & isCurrentPlus(lg, lg(p)) }, retractions(lg), compacted);
+  activeObservations : Lineage -> set of PosId
+  activeObservations(lg) ==
+    netActive({ p | p in set dom lg & isCurrentPlus(lg, lg(p).entry) }, retractions(lg), compactedPositions(lg));
 
--- 可撤回观察日志、已裁剪位点及依据钉住映射；净有效观察由日志与已裁剪位点算出，不另行记录。
+-- 可撤回观察日志及依据钉住映射；净有效观察与已裁剪位点均由日志算出，不另行记录。
 state Journal of
-  log       : Lineage                    -- 位点到日志条目
-  compacted : set of PosId               -- 已裁剪位点
-  pins      : map PinId to set1 of PosId -- 钉住凭据到受保护依据
-inv mk_Journal(lg, cmp, ps) ==
-  cmp subset dom lg and
+  log  : Lineage                    -- 位点到日志记录
+  pins : map PinId to set1 of PosId -- 钉住凭据到受保护依据
+inv mk_Journal(lg, ps) ==
   dunion rng ps subset plusPositions(lg) and
-  compactionClosed(retractions(lg), {}, cmp, dunion rng ps)
-init s == s = mk_Journal({|->}, {}, {|->})
+  compactionClosed(retractions(lg), {}, compactedPositions(lg), dunion rng ps)
+init s == s = mk_Journal({|->}, {|->})
 end
 
 operations
@@ -119,7 +130,7 @@ operations
   ext wr log
   pre gapPos not in set dom log and
       (forall e in set streamEpochs(log, sk) & e < nextEpoch)
-  post log = log~ munion {gapPos |-> mk_Anchor(sk, nextEpoch)};
+  post log = log~ munion {gapPos |-> mk_LogRecord(mk_Anchor(sk, nextEpoch), <Retained>)};
 
   -- REQ-3
   appendPlus(sk : uta_hub_integrationRegistry`StreamKey, epoch : nat, pos : PosId)
@@ -127,22 +138,21 @@ operations
   pre pos not in set dom log and
       epoch in set streamEpochs(log, sk) and
       (forall e in set streamEpochs(log, sk) & e <= epoch)
-  post log = log~ munion {pos |-> mk_Plus(sk, epoch)};
+  post log = log~ munion {pos |-> mk_LogRecord(mk_Plus(sk, epoch), <Retained>)};
 
   -- REQ-1
   appendMinus(oldPos : PosId, minusPos : PosId)
-  ext rd compacted
-      wr log
+  ext wr log
   pre minusPos not in set dom log and
-      oldPos in set activeObservations(log, compacted)
-  post log = log~ munion {minusPos |-> mk_Minus(oldPos)};
+      oldPos in set activeObservations(log)
+  post log = log~ munion {minusPos |-> mk_LogRecord(mk_Minus(oldPos), <Retained>)};
 
   -- REQ-1
   pinBasis(pid : PinId, basis : set1 of PosId)
-  ext rd log, compacted
+  ext rd log
       wr pins
   pre pid not in set dom pins and
-      basisSound(activeObservations(log, compacted), basis)
+      basisSound(activeObservations(log), basis)
   post pins = pins~ munion {pid |-> basis};
 
   unpinBasis(pid : PinId)
@@ -151,10 +161,10 @@ operations
 
   -- REQ-1
   compactObs(targets : set of PosId)
-  ext rd log, pins
-      wr compacted
+  ext rd pins
+      wr log
   pre targets subset dom log and
-      compactionClosed(retractions(log), compacted, targets, dunion rng pins)
-  post compacted = compacted~ union targets;
+      compactionClosed(retractions(log), compactedPositions(log), targets, dunion rng pins)
+  post log = log~ ++ {p |-> mu(log~(p), retention |-> <Compacted>) | p in set targets};
 
 end uta_observationStore

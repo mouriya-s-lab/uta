@@ -81,7 +81,7 @@ module observation_gap_and_retraction {
 
   pure def isPlusIn(s: Obs::Journal, pos: Obs::PosId): bool =
     pos.in(s.log.keys()) and
-    match s.log.get(pos) {
+    match s.log.get(pos).entry {
       | Entry_Plus(_) => true
       | _ => false
     }
@@ -124,14 +124,18 @@ module observation_gap_and_retraction {
   var lastCall: Call
 
   // ---------- 契约模块的反馈线按 VDM post 前进 ----------
+  pure def retained(e: Obs::Entry): Obs::LogRecord = { entry: e, retention: Obs::Retention_Retained }
+  pure def withCompacted(lg: Obs::PosId -> Obs::LogRecord, targets: Set[Obs::PosId]): Obs::PosId -> Obs::LogRecord =
+    lg.keys().mapBy(p => if (p.in(targets)) { ...lg.get(p), retention: Obs::Retention_Compacted } else lg.get(p))
+
   pure def obsAfter(s: Obs::Journal, call: Call): Obs::Journal = match call {
     | uta_observationStore(op) => match op {
-        | openEpoch(a) => { ...s, log: s.log.put(a.gapPos, Obs::Entry_Anchor({ stream: a.sk, epoch: a.nextEpoch })) }
-        | appendPlus(a) => { ...s, log: s.log.put(a.pos, Obs::Entry_Plus({ stream: a.sk, epoch: a.epoch })) }
-        | appendMinus(a) => { ...s, log: s.log.put(a.minusPos, Obs::Entry_Minus({ target: a.oldPos })) }
+        | openEpoch(a) => { ...s, log: s.log.put(a.gapPos, retained(Obs::Entry_Anchor({ stream: a.sk, epoch: a.nextEpoch }))) }
+        | appendPlus(a) => { ...s, log: s.log.put(a.pos, retained(Obs::Entry_Plus({ stream: a.sk, epoch: a.epoch }))) }
+        | appendMinus(a) => { ...s, log: s.log.put(a.minusPos, retained(Obs::Entry_Minus({ target: a.oldPos }))) }
         | pinBasis(a) => { ...s, pins: s.pins.put(a.pid, a.basis) }
         | unpinBasis(a) => { ...s, pins: s.pins.keys().exclude(Set(a.pid)).mapBy(k => s.pins.get(k)) }
-        | compactObs(a) => { ...s, compacted: s.compacted.union(a.targets) }
+        | compactObs(a) => { ...s, log: withCompacted(s.log, a.targets) }
       }
     | _ => s
   }
@@ -189,8 +193,9 @@ module observation_gap_and_retraction {
     | _ => s
   }
 
-  // 净有效观察与撤回关系均由日志算出，直调契约导出函数
-  def activePos: Set[Obs::PosId] = Obs::activeObservations(obs.log, obs.compacted)
+  // 净有效观察、已裁剪位点与撤回关系均由日志算出，直调契约导出函数
+  def activePos: Set[Obs::PosId] = Obs::activeObservations(obs.log)
+  def compactedPos: Set[Obs::PosId] = Obs::compactedPositions(obs.log)
   def retractionOf: Obs::PosId -> Obs::PosId = Obs::retractions(obs.log)
 
   action commit(call: Call): bool = all {
@@ -261,14 +266,14 @@ module observation_gap_and_retraction {
   action upstreamCompactObs(pos: Obs::PosId): bool = all {
     pos.in(Set("p1", "p2")),
     pos.in(obs.log.keys()),
-    not(pos.in(obs.compacted)),
-    PLUS_POS.forall(prev => POS_ORD.get(prev) < POS_ORD.get(pos) implies prev.in(obs.compacted)),
+    not(pos.in(compactedPos)),
+    PLUS_POS.forall(prev => POS_ORD.get(prev) < POS_ORD.get(pos) implies prev.in(compactedPos)),
     val m = MINUS_FOR.get(pos)
     val targets = if (m.in(obs.log.keys())) Set(pos, m) else Set(pos)
     val pinned = obs.pins.keys().map(pid => obs.pins.get(pid)).flatten()
     all {
       targets.subseteq(obs.log.keys()),
-      Delta::compactionClosed(retractionOf, obs.compacted, targets, pinned),
+      Delta::compactionClosed(retractionOf, compactedPos, targets, pinned),
       wiresUnchanged,
       commit(uta_observationStore(Obs::compactObs({ targets: targets }))),
     }
@@ -310,14 +315,14 @@ module observation_gap_and_retraction {
     pos.in(obs.log.keys()),
     pos != GAP_POS,
     val curOrd = curCursorOrd(subDisp)
-    val behind = pos.in(obs.compacted)
+    val behind = pos.in(compactedPos)
     val isNextPlus =
       pos.in(PLUS_POS) and
       POS_ORD.get(pos) > curOrd and
       (behind or pos.in(activePos)) and
       PLUS_POS.forall(mid =>
         (POS_ORD.get(mid) > curOrd and POS_ORD.get(mid) < POS_ORD.get(pos)) implies
-          (not(mid.in(obs.compacted)) and not(mid.in(activePos)))
+          (not(mid.in(compactedPos)) and not(mid.in(activePos)))
       )
     val isCurrentMinus =
       not(behind) and
@@ -329,13 +334,13 @@ module observation_gap_and_retraction {
       isNextPlus or isCurrentMinus,
       val sig = if (behind) SubDisp::GapSignal_DeliveryGap else SubDisp::GapSignal_Delivered
       all {
-        obsToHost' = if (behind) obsToHost else obsToHost.union(Set({ pos: pos, entry: obs.log.get(pos) })),
+        obsToHost' = if (behind) obsToHost else obsToHost.union(Set({ pos: pos, entry: obs.log.get(pos).entry })),
         hostEpoch' = hostEpoch,
         inflightToHub' = inflightToHub,
         toGateway' = toGateway,
         toCheckpoint' = toCheckpoint,
         commit(uta_hub_subscriptionDispatcher(SubDisp::deliverOrGap({
-          sub: SUB, pos: pos, compacted: obs.compacted, result: sig,
+          sub: SUB, pos: pos, compacted: compactedPos, result: sig,
         }))),
       }
     }
@@ -348,8 +353,8 @@ module observation_gap_and_retraction {
     resumePos.in(PLUS_POS),
     resumePos.in(activePos),
     POS_ORD.get(resumePos) > curCursorOrd(subDisp),
-    obs.compacted.forall(c => POS_ORD.get(c) < POS_ORD.get(resumePos)),
-    obsToHost' = obsToHost.union(Set({ pos: resumePos, entry: obs.log.get(resumePos) })),
+    compactedPos.forall(c => POS_ORD.get(c) < POS_ORD.get(resumePos)),
+    obsToHost' = obsToHost.union(Set({ pos: resumePos, entry: obs.log.get(resumePos).entry })),
     toGateway' = toGateway,
     hostEpoch' = hostEpoch,
     inflightToHub' = inflightToHub,
@@ -363,17 +368,17 @@ module observation_gap_and_retraction {
     SUB.in(subDisp.cursor.keys()),
     not(SUB.in(subDisp.blockedByGap)),
     val curPos = subDisp.cursor.get(SUB)
-    val behind = curPos.in(obs.compacted)
+    val behind = curPos.in(compactedPos)
     val sig = if (behind) SubDisp::GapSignal_DeliveryGap else SubDisp::GapSignal_Delivered
     all {
       not(OBS_CP.get(curPos).in(progRt.programs.get(PROG).checkpoints)),
-      obsToHost' = if (behind) obsToHost else obsToHost.union(Set({ pos: curPos, entry: obs.log.get(curPos) })),
+      obsToHost' = if (behind) obsToHost else obsToHost.union(Set({ pos: curPos, entry: obs.log.get(curPos).entry })),
       toGateway' = if (behind) toGateway.filter(v => v.req.in(effGw.reqs)) else toGateway,
       hostEpoch' = hostEpoch,
       inflightToHub' = inflightToHub,
       toCheckpoint' = toCheckpoint,
       commit(uta_hub_subscriptionDispatcher(SubDisp::deliverOrGap({
-        sub: SUB, pos: curPos, compacted: obs.compacted, result: sig,
+        sub: SUB, pos: curPos, compacted: compactedPos, result: sig,
       }))),
     }
   }
@@ -512,7 +517,7 @@ module observation_gap_and_retraction {
   action step = {
     val freePlus = PLUS_POS.exclude(obs.log.keys())
     val netPlus = activePos.intersect(PLUS_POS)
-    val liveCompactable = obs.log.keys().exclude(obs.compacted).intersect(Set("p1", "p2"))
+    val liveCompactable = obs.log.keys().exclude(compactedPos).intersect(Set("p1", "p2"))
     val knownPos = obs.log.keys().exclude(Set(GAP_POS))
 
     nondet posNew = (if (freePlus != Set()) freePlus else Set("")).oneOf()
@@ -567,7 +572,7 @@ module observation_gap_and_retraction {
     effGw.reqs.forall(r => isPlusIn(obs, REQ_TO_POS.get(r)))
 
   // REQ-3
-  // 未确认缺口、空游标与跨契约裁剪边界严格阻断越界推进：空游标期零投递零落点零入网；有游标期宿主输入线观察位点不越过当前游标流序、待入网线未入网新观察效应须匹配未阻断当前游标、一切检查点与已入网效应不越过当前游标流序；跨契约核验 deliverOrGap 实传 obs.compacted、ackGap 仅落于已裁剪前缀之后的净有效未裁剪正向观察，且新受理效应与静默负差分落盘必匹配未阻断当前游标（已投递至当前未阻断游标的在途产出遇异步裁剪保持一致收敛）。
+  // 未确认缺口、空游标与跨契约裁剪边界严格阻断越界推进：空游标期零投递零落点零入网；有游标期宿主输入线观察位点不越过当前游标流序、待入网线未入网新观察效应须匹配未阻断当前游标、一切检查点与已入网效应不越过当前游标流序；跨契约核验 deliverOrGap 实传 compactedPos、ackGap 仅落于已裁剪前缀之后的净有效未裁剪正向观察，且新受理效应与静默负差分落盘必匹配未阻断当前游标（已投递至当前未阻断游标的在途产出遇异步裁剪保持一致收敛）。
   val noAdvanceAcrossDeliveryGap =
     obsToHost.forall(d => POS_ORD.get(d.pos) <= curCursorOrd(subDisp)) and
     toGateway.forall(v =>
@@ -593,10 +598,10 @@ module observation_gap_and_retraction {
     }) and
     match lastCall {
       | uta_hub_subscriptionDispatcher(op) => match op {
-          | deliverOrGap(a) => a.compacted == obs.compacted
+          | deliverOrGap(a) => a.compacted == compactedPos
           | ackGap(a) =>
               a.resumePos.in(activePos) and
-              obs.compacted.forall(c => POS_ORD.get(c) < POS_ORD.get(a.resumePos))
+              compactedPos.forall(c => POS_ORD.get(c) < POS_ORD.get(a.resumePos))
           | _ => true
         }
       | uta_hub_effectGateway(op) => match op {
@@ -654,7 +659,7 @@ module observation_gap_and_retraction {
     not(SUB.in(subDisp.blockedByGap)) and
     PROG.in(progRt.programs.keys()) and
     OBS_CP.get(subDisp.cursor.get(SUB)).in(progRt.programs.get(PROG).checkpoints) and
-    obs.compacted.exists(gapPos =>
+    compactedPos.exists(gapPos =>
       gapPos.in(PLUS_POS) and
       not(MINUS_FOR.get(gapPos).in(retractionOf.keys())) and
       POS_ORD.get(gapPos) < POS_ORD.get(subDisp.cursor.get(SUB)) and
@@ -671,7 +676,7 @@ module observation_gap_and_retraction {
     progRt.programs.get(PROG).checkpoints == Set() and
     inflightToHub.exists(m =>
       m.epoch < hostEpoch and
-      CP_TO_POS.get(m.cp).in(obs.compacted) and
+      CP_TO_POS.get(m.cp).in(compactedPos) and
       POS_ORD.get(CP_TO_POS.get(m.cp)) < POS_ORD.get(subDisp.cursor.get(SUB))
     )
   pure val maxSteps_witnessLateOutputAcrossGapRecovery = 45

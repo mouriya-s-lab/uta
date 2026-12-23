@@ -31,12 +31,15 @@ definitions
 types
   ProgramId = token;
   Checkpoint = token;
-  -- 程序装载规格：输入槽位到只读流绑定、组合子图、根节点与静态编译环境
+  -- 程序装载规格：输入槽位到只读流绑定、组合子图、根节点与静态编译环境；编译环境声明列模式的槽位都须绑定到流
+  -- REQ-1
+  -- REQ-3
   ProgramSpec ::
     bindings : map nat to uta_hub_integrationRegistry`StreamKey
     expr     : CombExpr
     root     : nat
-    env      : CompileEnv;
+    env      : CompileEnv
+  inv spec == dom spec.env.slotSchemas subset dom spec.bindings;
   -- 程序运行状态：Running=运行中，Halted=已停机
   ProgramStatus = <Running> | <Halted>;
   -- 已装载程序：停机后授权、声明与历史检查点原样保留
@@ -58,8 +61,7 @@ operations
   -- REQ-5
   loadProgram(p : ProgramId, spec : ProgramSpec) r : FoldVerdict
   ext wr programs
-  pre p not in set dom programs and
-      dom spec.env.slotSchemas subset dom spec.bindings
+  pre p not in set dom programs
   post let v = runFiveFolds(spec.expr, spec.root, spec.env) in
          if v = <FoldPassed>
          then r = <FoldPassed> and

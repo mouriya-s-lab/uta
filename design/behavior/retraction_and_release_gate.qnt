@@ -6,7 +6,7 @@
 // 盒子：上游接入 upstream、断点挂起提交方 proposer、外部裁决系统 approver（审批逻辑在 UTA 之外，UTA 仅提供执行断点）、中枢放行门 hub、日志裁剪器 compactor，
 // 契约模块 uta_hub_integrationRegistry、uta_observationStore、uta_hub_approvalGate、uta_hub_writeBoundary；
 // 执行断点与放行是一串顺接的步骤（proposeTicket → submitForApproval → ruleOnTicket → checkReleaseCap → pinTicketBasis → admitWriteAttempt → finalizeRelease → releaseBasisPin），
-// 每一步从输入线取值、调用端口、把凭据与获准信封草稿放到下一步的输入线上。每个 var 是一条带延迟的线；各步先后只来自传递线上的值，单据处境由放行门契约持有，本模块不另记。
+// 每一步从输入线取值、调用端口、把凭据与获准信封草稿放到下一步的输入线上。每个 var 是一条带延迟的线；各步先后来自传递线上的值与放行门契约持有的单据处境，本模块不另记处境。
 module retraction_and_release_gate {
   import contract.* from "../.gen/contract"
   import Vdm.* from "../.gen/contract"
@@ -52,7 +52,7 @@ module retraction_and_release_gate {
   var gate: Gate::Tickets // 审批与放行门单据状态
   var wb: Wb::Boundary // 外部写边界
 
-  // 在途与顺接传递线（各步先后只来自线上有没有值）
+  // 在途与顺接传递线
   var inflightApprovals: Set[(Gate::TicketId, int)] // 在途审批请求（单据与预期版本）
   var deferredByDisconnect: Set[Gate::TicketId] // 因上游瞬断暂挂待重连的单据
   var toCloseUnsupported: Set[Gate::TicketId] // 在线判定不支持待关闭的单据
@@ -70,8 +70,9 @@ module retraction_and_release_gate {
     else if (cap.in(r.live.get(src).keys())) r.live.get(src).get(cap)
     else Reg::CapVerdict_Unknown
 
-  // 净有效观察与撤回关系均由日志算出，直调契约导出函数
-  def activePos: Set[Obs::PosId] = Obs::activeObservations(obs.log, obs.compacted)
+  // 净有效观察、已裁剪位点与撤回关系均由日志算出，直调契约导出函数
+  def activePos: Set[Obs::PosId] = Obs::activeObservations(obs.log)
+  def compactedPos: Set[Obs::PosId] = Obs::compactedPositions(obs.log)
   def retractionOf: Obs::PosId -> Obs::PosId = Obs::retractions(obs.log)
 
   def compactionClosure(p: Obs::PosId): Set[Obs::PosId] =
@@ -165,14 +166,18 @@ module retraction_and_release_gate {
     | _ => s
   }
 
+  pure def retained(e: Obs::Entry): Obs::LogRecord = { entry: e, retention: Obs::Retention_Retained }
+  pure def withCompacted(lg: Obs::PosId -> Obs::LogRecord, targets: Set[Obs::PosId]): Obs::PosId -> Obs::LogRecord =
+    lg.keys().mapBy(p => if (p.in(targets)) { ...lg.get(p), retention: Obs::Retention_Compacted } else lg.get(p))
+
   pure def obsAfter(s: Obs::Journal, call: Call): Obs::Journal = match call {
     | uta_observationStore(op) => match op {
-        | openEpoch(a) => { ...s, log: s.log.put(a.gapPos, Obs::Entry_Anchor({ stream: a.sk, epoch: a.nextEpoch })) }
-        | appendPlus(a) => { ...s, log: s.log.put(a.pos, Obs::Entry_Plus({ stream: a.sk, epoch: a.epoch })) }
-        | appendMinus(a) => { ...s, log: s.log.put(a.minusPos, Obs::Entry_Minus({ target: a.oldPos })) }
+        | openEpoch(a) => { ...s, log: s.log.put(a.gapPos, retained(Obs::Entry_Anchor({ stream: a.sk, epoch: a.nextEpoch }))) }
+        | appendPlus(a) => { ...s, log: s.log.put(a.pos, retained(Obs::Entry_Plus({ stream: a.sk, epoch: a.epoch }))) }
+        | appendMinus(a) => { ...s, log: s.log.put(a.minusPos, retained(Obs::Entry_Minus({ target: a.oldPos }))) }
         | pinBasis(a) => { ...s, pins: s.pins.put(a.pid, a.basis) }
         | unpinBasis(a) => { ...s, pins: mapWithout(s.pins, a.pid) }
-        | compactObs(a) => { ...s, compacted: s.compacted.union(a.targets) }
+        | compactObs(a) => { ...s, log: withCompacted(s.log, a.targets) }
       }
     | _ => s
   }
@@ -564,11 +569,11 @@ module retraction_and_release_gate {
   // 裁剪未钉住观察位置：REQ-1：按双向闭合规则裁剪未被 obs.pins 钉住的观察位置，撤回对 <Minus> 与被撤回 <Plus> 仅成对提交且均未钉住时一并裁剪。
   action compactUnpinned(p: Obs::PosId): bool = all {
     p.in(obs.log.keys()),
-    val targets = compactionClosure(p).exclude(obs.compacted)
+    val targets = compactionClosure(p).exclude(compactedPos)
     all {
       targets != Set(),
       targets.subseteq(obs.log.keys()),
-      Delta::compactionClosed(retractionOf, obs.compacted, targets, pinnedPos),
+      Delta::compactionClosed(retractionOf, compactedPos, targets, pinnedPos),
       inflightApprovals' = inflightApprovals,
       hubWiresUnchanged,
       commit(uta_observationStore(Obs::compactObs({ targets: targets }))),
@@ -651,19 +656,19 @@ module retraction_and_release_gate {
     toAdmit.forall(p => carriesDraft(p._1, p._3)) and
     toRecordRelease.forall(r => carriesDraft(r._1, r._4))
 
-  // 放行在途单据的观察依据全程受钉住保护且未被裁剪：REQ-1：凡处于待准入或待记放行在途的单据，其钉住凭据仍在 obs.pins 中覆盖单据依据且未被 obs.compacted 裁剪。
+  // 放行在途单据的观察依据全程受钉住保护且未被裁剪：REQ-1：凡处于待准入或待记放行在途的单据，其钉住凭据仍在 obs.pins 中覆盖单据依据且未被 compactedPos 裁剪。
   val inflightReleaseBasisPinnedAndUncompacted =
     toAdmit.forall(p =>
       isApproved(p._1) and
       p._2.in(obs.pins.keys()) and
       basisIn(gate, p._1).subseteq(obs.pins.get(p._2)) and
-      obs.pins.get(p._2).intersect(obs.compacted) == Set()
+      obs.pins.get(p._2).intersect(compactedPos) == Set()
     ) and
     toRecordRelease.forall(r =>
       isApproved(r._1) and
       r._2.in(obs.pins.keys()) and
       basisIn(gate, r._1).subseteq(obs.pins.get(r._2)) and
-      obs.pins.get(r._2).intersect(obs.compacted) == Set()
+      obs.pins.get(r._2).intersect(compactedPos) == Set()
     )
 
   // 失效依据或非可用能力绝不准入或新放行：REQ-1、REQ-2：经 admitNormal 准入写边界或经 recordRelease 记入放行的单据，当时观察依据必满足理论 basisSound 且上游在线能力必为 <Available>，且放行尝试已登记于写边界。
@@ -711,10 +716,10 @@ module retraction_and_release_gate {
       closedFor(t, Gate::CloseReason_Unsupported) implies not(t.in(deferredByDisconnect))
     )
 
-  // 负差分撤回对双向裁剪闭合且绝不撤销已放行的不可逆写记录：REQ-1、REQ-3：<Minus> 与被撤回 <Plus> 在 obs.compacted 中双向同进同出，且即使观察依据被负差分撤回，已放行单据记下的尝试在写边界中仍不可逆保留且不会被标为未发出。
+  // 负差分撤回对双向裁剪闭合且绝不撤销已放行的不可逆写记录：REQ-1、REQ-3：<Minus> 与被撤回 <Plus> 在 compactedPos 中双向同进同出，且即使观察依据被负差分撤回，已放行单据记下的尝试在写边界中仍不可逆保留且不会被标为未发出。
   val minusDeltaConfinedToObsUniverse =
     retractionOf.keys().forall(m =>
-      m.in(obs.compacted) == retractionOf.get(m).in(obs.compacted)
+      m.in(compactedPos) == retractionOf.get(m).in(compactedPos)
     ) and
     gate.tickets.keys().forall(t => attemptsReleasedBy(t).forall(a =>
       a.in(wb.attempts.keys()) and
@@ -761,11 +766,11 @@ module retraction_and_release_gate {
     deferredByDisconnect.exists(t => isApproved(t))
   pure val maxSteps_witnessTransientDisconnectDefersWithoutClosing = 45
 
-  // 负差分撤回对成对闭合裁剪：REQ-1、REQ-3：已产生 <Minus> 撤回对的未钉住观察位置在保留期推进时被 compactObs 成对同时收入 obs.compacted。
+  // 负差分撤回对成对闭合裁剪：REQ-1、REQ-3：已产生 <Minus> 撤回对的未钉住观察位置在保留期推进时被 compactObs 成对同时收入 compactedPos。
   val witnessRetractedPairCompacted =
     retractionOf.keys().exists(m =>
-      m.in(obs.compacted) and
-      retractionOf.get(m).in(obs.compacted)
+      m.in(compactedPos) and
+      retractionOf.get(m).in(compactedPos)
     )
   pure val maxSteps_witnessRetractedPairCompacted = 45
 
@@ -779,7 +784,7 @@ module retraction_and_release_gate {
       | _ => false
     } and
     obs.pins.keys().exists(pid => obs.pins.get(pid) != Set()) and
-    obs.pins.keys().forall(pid => obs.pins.get(pid).intersect(obs.compacted) == Set())
+    obs.pins.keys().forall(pid => obs.pins.get(pid).intersect(compactedPos) == Set())
   pure val maxSteps_witnessPinnedBasisProtectedFromCompaction = 40
 
   // 放行后原依据被负差分撤回但效应不可逆保留：REQ-1、REQ-3：单据放行后其原观察依据被 appendMinus 撤回，但单据仍为已放行且所记尝试仍登记于写边界。

@@ -29,7 +29,7 @@ types
   Ruling = <Approved> | <Rejected>;
   -- 未放行而关闭的原因，获批前后均可发生：Withdrawn=提交方主动撤回，Expired=等待超时作废，Unsupported=上游在线不支持，BasisLost=观察依据失效
   CloseReason = <Withdrawn> | <Expired> | <Unsupported> | <BasisLost>;
-  -- 裁决回传判定：Recorded=版本匹配并已记账，VersionConflict=版本失配或未送审，TicketClosed=单据已终结拒收迟到裁决
+  -- 裁决回传判定：Recorded=版本匹配并已记账，VersionConflict=当前版本不在等待裁决（版本失配、未送审或已获批），TicketClosed=单据已终结拒收迟到裁决
   DecideVerdict = <Recorded> | <VersionConflict> | <TicketClosed>;
 
   -- 当前版本的处境：Drafting=未送审，Submitted=待裁决，Approved=获批待放行
