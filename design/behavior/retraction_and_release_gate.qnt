@@ -1,5 +1,5 @@
 // @title: Retraction, Revision and Release Gate
-// @hazard: A late ruling on an old version releases a revised draft (REQ-1, REQ-2), a ticket is released on a retracted, superseded or compacted basis (REQ-1, REQ-3), or a disconnect closes a ticket as unsupported (REQ-2).
+// @hazard: A late ruling on an old version releases a revised draft (REQ-1, REQ-2), a ticket is released on a retracted, superseded or compacted basis, compaction splits a retraction pair, or a retraction undoes a released write (REQ-1, REQ-3), or a disconnect closes a ticket as unsupported (REQ-2).
 // @contracts: uta_hub_integrationRegistry, uta_observationStore, uta_hub_approvalGate, uta_hub_writeBoundary
 module retraction_and_release_gate {
   import contract.* from "../.gen/contract"
