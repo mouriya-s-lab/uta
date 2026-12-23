@@ -3,69 +3,76 @@
   "carrier": "vdm",
   "module": "envelope_mapping",
   "items": {
+    "fn:fieldsAs": {
+      "version": "sha256:8a1833afb1c98747",
+      "title": "按角色取字段号",
+      "summary": "取出规则中承担指定角色的全部字段号。",
+      "description": "逐个检查规则字段表中的字段号，收集承担所给角色的字段号；若规则中没有任何字段承担该角色，结果为空集。"
+    },
     "fn:law_embeddedDerivativeDemandsSpecialFields": {
-      "version": "sha256:0ebbc8b31314a77d",
-      "title": "定律：嵌入式衍生品强制特殊字段",
-      "summary": "同一规则下标准独立商品仅需锚点字段即可通过，而嵌入式衍生品缺少特殊字段必被拒绝、补齐后方可通过。",
-      "description": "验证锚点字段与衍生品特殊字段的分层语义：对标准独立商品不额外索要衍生品特殊字段；对嵌入式衍生品则强制校验特殊字段齐备，杜绝将其误当普通独立商品放行。"
+      "version": "sha256:7c9d614b7dc059f7",
+      "title": "定律：嵌入式衍生品必须带齐衍生品特殊字段",
+      "summary": "规则含一个锚点字段和另一个衍生品特殊字段，三份草稿的修订版本都与规则相同时：只带锚点字段的标准独立商品通过；只带锚点字段的嵌入式衍生品返回草稿缺少衍生品特殊字段，补上衍生品特殊字段后才通过。",
+      "description": "规则由两个互不相同的字段号构成：一个锚点字段，一个衍生品特殊字段；三份草稿的修订版本都与规则相同。标准独立商品只带锚点字段时通过；嵌入式衍生品只带锚点字段时返回草稿缺少衍生品特殊字段；同时带两者时通过。由此，标准独立商品不额外要求衍生品特殊字段，嵌入式衍生品不会只凭锚点字段就被放行。（REQ-2）"
     },
     "fn:law_projectTagsPreservesSourceAndInjected": {
-      "version": "sha256:762986381ba25d36",
-      "title": "定律：标签投影保真来源与注入标签",
-      "summary": "合法信封经标签投影后，上游来源标签与规则注入标签均完整保留在输出集合中。",
-      "description": "对任意来源标签 tSrc 与规则注入标签 tInj，在满足校验前提的规则与草稿上执行 projectTags 后，输出集合同时包含 tSrc 与 tInj，保证元数据打标既不丢失上游信息也不遗漏中枢注入标识。"
+      "version": "sha256:5d10608a5800205a",
+      "title": "定律：标签投影保留来源标签与注入标签",
+      "summary": "通过校验的草稿经标签投影后，来源标签与规则注入的标签都保留在输出集合中。",
+      "description": "对任意锚点字段号、来源标签与注入标签：规则的字段表只有这一个锚点字段，规则注入的标签集合只含给定的注入标签；草稿为标准独立商品，修订版本与规则相同（都取 1），只带该锚点字段，来源标签集合只含给定的来源标签。这样的草稿通过校验，投影后的输出集合同时包含两个标签，既不丢来源标签，也不漏掉规则注入的标签。（REQ-2）"
     },
     "fn:law_versionMismatchFailsClosed": {
-      "version": "sha256:bd944a6ee1379f25",
-      "title": "定律：模式版本失配恒失败封闭",
-      "summary": "只要规则与草稿的模式版本不一致，无论合约形态或字段覆盖情况如何，校验恒返回模式版本不匹配。",
-      "description": "对任意不相等的两个版本号 v1 与 v2，无论是字段齐全的标准独立商品草稿还是字段为空的嵌入式衍生品草稿，validateEnvelope 都优先且恒定返回 VersionMismatch，防止跨版本静默误解析。"
+      "version": "sha256:8c00165207b54630",
+      "title": "定律：修订版本不一致时一律判为修订版本不匹配",
+      "summary": "规则与草稿的修订版本不一致时，无论草稿的合约形态或携带的字段如何，校验结果都是修订版本不匹配。",
+      "description": "对任意两个不相等的修订版本号与任意字段号：规则的修订版本取其中一个，规则的字段表只有这一个锚点字段；分别取两份修订版本与规则不同的草稿，一份只带该锚点字段的标准独立商品草稿，一份没有携带任何字段的嵌入式衍生品草稿。两份草稿经信封校验，结果都是修订版本不匹配。这说明修订版本检查先于其余检查，草稿缺字段也不会被判成其他原因。（REQ-2）"
     },
     "fn:projectTags": {
-      "version": "sha256:6939c02ce6a79556",
+      "version": "sha256:2e3ee06a9dc0ceaa",
       "title": "信封标签合并投影",
-      "summary": "在信封校验通过的前提下，将上游来源标签与规则注入标签取并集输出为最终标签集合。",
-      "description": "前置条件强制要求 validateEnvelope 必须先返回 EnvelopeValid，保证绝不为非法或字段残缺的信封草稿生成下游元数据标签；投影结果同时保留上游来源标签（sourceTags）与规则注入标签（injectedTags）。"
+      "summary": "在信封校验通过的前提下，将草稿的来源标签与规则注入的标签取并集，输出为最终标签集合。",
+      "description": "调用前提：同一规则与草稿的信封校验结果必须是信封校验通过。前提不满足时调用被拒绝，未通过校验的草稿不生成任何标签。前提满足时，输出是草稿的来源标签与规则注入标签的并集，两类标签都完整保留。（REQ-2）"
     },
     "fn:validateEnvelope": {
-      "version": "sha256:adde44197f120291",
-      "title": "信封失败封闭校验",
-      "summary": "按版本一致、锚点字段完整、衍生品规则已配与衍生品特殊字段齐备的优先级依次检验信封草稿。",
-      "description": "采用严格的失败封闭顺序：首先检查草稿与规则的模式版本是否一致；其次检查规则要求的所有锚点字段是否均已存在；若合约形态为嵌入式衍生品，进一步检查规则是否配置了非空的衍生品特殊字段且草稿已完整携带这些字段；全部满足才返回信封校验通过。"
+      "version": "sha256:779b239fafacf4cc",
+      "title": "信封逐项校验",
+      "summary": "按修订版本、锚点字段、规则是否配置衍生品特殊字段、草稿是否带齐衍生品特殊字段的顺序校验，首个未通过的检查决定结果；后两项只对嵌入式衍生品草稿进行。",
+      "description": "每次调用都只返回一个校验结果。依次检查：第一，草稿声明的修订版本与规则是否一致，不一致即返回修订版本不匹配；第二，规则要求的每个锚点字段是否都在草稿携带的字段中，缺任一即返回草稿缺少锚点字段；第三，草稿为嵌入式衍生品时，规则是否配置了衍生品特殊字段，没有则返回规则未配置衍生品特殊字段；第四，草稿为嵌入式衍生品时，规则要求的每个衍生品特殊字段是否都已携带，缺任一即返回草稿缺少衍生品特殊字段。四项全部通过才返回信封校验通过；标准独立商品草稿只做前两项检查。（REQ-2）"
     },
     "gherkin": {
-      "version": "sha256:b4a0540a2daee67b",
+      "version": "sha256:035a3c4a40cc0c38",
       "gherkin": {
-        "feature": "信封映射、衍生品校验与标签投影代数（envelope_mapping）",
-        "narrative": "将外部提供商写接口抽象为受版本、锚点字段与嵌入式衍生品特殊字段约束的信封，失败封闭拒斥不完整载荷，并在校验通过后合并来源标签与注入标签。",
+        "feature": "信封映射、衍生品校验与标签投影",
+        "narrative": "准备写往上游的信封草稿先按修订版本、锚点字段，以及嵌入式衍生品的规则配置与衍生品特殊字段逐项检查，任一项不通过即返回对应原因；只有校验通过，才把草稿的来源标签与规则注入的标签合并为输出标签。",
         "rules": [
           {
-            "id": "rule-fields-disjoint",
-            "title": "信封映射规则的锚点字段与衍生品特殊字段严格互斥",
-            "description": "同一字段编号不能同时既作为通用锚点字段又作为衍生品专属特殊字段。",
+            "id": "rule-anchor-required",
+            "title": "信封映射规则必须至少含一个锚点字段",
+            "description": "规则的字段表中每个字段号只承担一种角色；没有任何锚点字段的规则不成立、构造不出来，因此不会进入校验。",
             "sourceKeys": [
-              "type:EnvelopeRule"
+              "type:EnvelopeRule",
+              "type:FieldRole"
             ],
             "scenarios": [
               {
-                "id": "disjoint-inv",
-                "title": "锚点字段与衍生品字段存在交集时无法构造合法规则",
+                "id": "rule-without-anchor",
+                "title": "规则中没有任何锚点字段时不能构造",
                 "kind": "invariant",
                 "tags": [
-                  "类型不变量"
+                  "数据一致性规则"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "尝试构造一条锚点字段集合与衍生品特殊字段集合有重叠的映射规则"
+                    "text": "准备一份字段表中只有衍生品特殊字段、没有锚点字段的信封映射规则"
                   },
                   {
                     "keyword": "When",
-                    "text": "校验 EnvelopeRule 类型不变量"
+                    "text": "尝试构造这份规则"
                   },
                   {
                     "keyword": "Then",
-                    "text": "构造被拒绝，杜绝字段语义冲突"
+                    "text": "构造不成立，不存在这样的信封映射规则"
                   }
                 ],
                 "sourceKeys": [
@@ -76,33 +83,34 @@
           },
           {
             "id": "version-fails-closed",
-            "title": "信封模式版本失配时一律失败封闭拒绝",
-            "description": "无论草稿是独立商品还是嵌入式衍生品、无论字段是否齐全，只要草稿版本号与规则期望版本不等，第一时间返回版本失配。",
+            "title": "修订版本不一致时，草稿一律返回修订版本不匹配",
+            "description": "草稿与规则的修订版本不一致时，校验在第一项检查处结束，结果与合约形态和携带的字段无关。",
             "sourceKeys": [
               "fn:validateEnvelope",
-              "fn:law_versionMismatchFailsClosed"
+              "fn:law_versionMismatchFailsClosed",
+              "type:EnvelopeDraft"
             ],
             "scenarios": [
               {
                 "id": "law-version-mismatch",
-                "title": "定律：版本不等的独立商品与衍生品草稿恒返回版本失配",
+                "title": "定律：修订版本不一致时，标准独立商品与嵌入式衍生品草稿都返回修订版本不匹配",
                 "kind": "law",
                 "tags": [
-                  "代数定律",
-                  "失败封闭"
+                  "定律",
+                  "拒绝"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "信封规则期望版本 v1，而待校验草稿声明版本 v2（v1 ≠ v2）"
+                    "text": "信封映射规则的修订版本为某个数，规则只有一个锚点字段；待校验草稿的修订版本为另一个不同的数"
                   },
                   {
                     "keyword": "When",
-                    "text": "分别对独立商品草稿与嵌入式衍生品草稿调用信封校验"
+                    "text": "分别对一份只带锚点字段的标准独立商品草稿与一份没有携带任何字段的嵌入式衍生品草稿执行信封校验"
                   },
                   {
                     "keyword": "Then",
-                    "text": "两者均恒返回「版本失配」，不放行后续步骤"
+                    "text": "两份草稿的结果都是修订版本不匹配，校验不再进行后续检查"
                   }
                 ],
                 "sourceKeys": [
@@ -113,69 +121,34 @@
             ]
           },
           {
-            "id": "embedded-derivative-fields",
-            "title": "独立商品仅需锚点字段，嵌入式衍生品必须补齐规则与特殊字段",
-            "description": "按版本失配 → 缺锚点字段 → 缺衍生品规则 → 缺衍生品特殊字段的固定顺序失败封闭判定。",
+            "id": "anchor-missing-refused",
+            "title": "修订版本一致但草稿缺少锚点字段时，返回草稿缺少锚点字段",
+            "description": "规则要求的每个锚点字段都必须出现在草稿携带的字段中，缺任一个即返回草稿缺少锚点字段，且不进入衍生品检查。",
             "sourceKeys": [
               "fn:validateEnvelope",
-              "fn:law_embeddedDerivativeDemandsSpecialFields",
-              "type:ContractMode"
+              "fn:fieldsAs",
+              "type:MappingCheck"
             ],
             "scenarios": [
               {
-                "id": "law-derivative-fields",
-                "title": "定律：嵌入式衍生品缺特殊字段必被拒，补齐后通过",
-                "kind": "law",
-                "tags": [
-                  "代数定律",
-                  "衍生品门禁"
-                ],
-                "steps": [
-                  {
-                    "keyword": "Given",
-                    "text": "信封规则定义了必填锚点字段 anchor 与衍生品特殊字段 optField"
-                  },
-                  {
-                    "keyword": "When",
-                    "text": "依次校验仅含 anchor 的独立商品、仅含 anchor 的嵌入式衍生品、以及同时含 anchor 与 optField 的嵌入式衍生品"
-                  },
-                  {
-                    "keyword": "Then",
-                    "text": "独立商品返回「校验通过」"
-                  },
-                  {
-                    "keyword": "And",
-                    "text": "缺特殊字段的嵌入式衍生品返回「缺少衍生品特殊字段」"
-                  },
-                  {
-                    "keyword": "And",
-                    "text": "补齐特殊字段的嵌入式衍生品返回「校验通过」"
-                  }
-                ],
-                "sourceKeys": [
-                  "fn:law_embeddedDerivativeDemandsSpecialFields",
-                  "fn:validateEnvelope"
-                ]
-              },
-              {
-                "id": "missing-derivative-rule",
-                "title": "规则未声明衍生品特殊字段时，嵌入式衍生品草稿被拒",
+                "id": "missing-anchor-field",
+                "title": "草稿缺少规则要求的锚点字段时，返回草稿缺少锚点字段",
                 "kind": "refusal",
                 "tags": [
-                  "失败封闭"
+                  "拒绝"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "规则包含锚点字段，但衍生品特殊字段集合为空"
+                    "text": "规则要求一个锚点字段，草稿的修订版本与规则相同，但草稿没有携带这个锚点字段"
                   },
                   {
                     "keyword": "When",
-                    "text": "提交形态为「嵌入式衍生品」且包含锚点字段的草稿"
+                    "text": "对该草稿执行信封校验"
                   },
                   {
                     "keyword": "Then",
-                    "text": "返回「缺少衍生品规则」，禁止在未配置衍生品映射时冒险外发"
+                    "text": "结果为草稿缺少锚点字段，不返回信封校验通过"
                   }
                 ],
                 "sourceKeys": [
@@ -186,9 +159,123 @@
             ]
           },
           {
+            "id": "embedded-derivative-fields",
+            "title": "标准独立商品不做衍生品检查，嵌入式衍生品还要检查衍生品特殊字段",
+            "description": "修订版本与锚点字段检查通过后，嵌入式衍生品先检查规则是否配置了衍生品特殊字段，再检查草稿是否带齐这些字段；标准独立商品不做这两项检查。",
+            "sourceKeys": [
+              "fn:validateEnvelope",
+              "fn:fieldsAs",
+              "fn:law_embeddedDerivativeDemandsSpecialFields",
+              "type:ContractMode",
+              "type:FieldRole"
+            ],
+            "scenarios": [
+              {
+                "id": "law-derivative-fields",
+                "title": "定律：嵌入式衍生品缺衍生品特殊字段时返回草稿缺少衍生品特殊字段，补齐后通过",
+                "kind": "law",
+                "tags": [
+                  "定律",
+                  "衍生品检查"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "规则由一个锚点字段和另一个互不相同的衍生品特殊字段构成，三份草稿的修订版本都与规则相同"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "依次校验三份草稿：只带锚点字段的标准独立商品、只带锚点字段的嵌入式衍生品、同时带锚点字段与衍生品特殊字段的嵌入式衍生品"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "标准独立商品返回信封校验通过"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "只带锚点字段的嵌入式衍生品返回草稿缺少衍生品特殊字段"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "同时带锚点字段与衍生品特殊字段的嵌入式衍生品返回信封校验通过"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_embeddedDerivativeDemandsSpecialFields",
+                  "fn:validateEnvelope"
+                ]
+              },
+              {
+                "id": "missing-derivative-rule",
+                "title": "规则未配置衍生品特殊字段时，嵌入式衍生品草稿返回规则未配置衍生品特殊字段",
+                "kind": "refusal",
+                "tags": [
+                  "拒绝"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "规则的字段表中只有锚点字段，没有任何衍生品特殊字段，草稿的修订版本与规则相同"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "对一份声明为嵌入式衍生品、并携带全部锚点字段的草稿执行信封校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "结果为规则未配置衍生品特殊字段，不返回信封校验通过"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:validateEnvelope",
+                  "type:MappingCheck"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "projection-refused-on-failed-draft",
+            "title": "未通过信封校验的草稿不能进行标签投影",
+            "description": "标签投影的调用前提是校验结果为信封校验通过；草稿未通过时调用被拒绝，不生成任何标签。",
+            "sourceKeys": [
+              "fn:projectTags",
+              "fn:validateEnvelope",
+              "type:MappingCheck"
+            ],
+            "scenarios": [
+              {
+                "id": "projection-on-failed-draft",
+                "title": "对未通过校验的草稿调用标签投影时，调用被拒绝",
+                "kind": "refusal",
+                "tags": [
+                  "调用前提",
+                  "拒绝"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "草稿因缺少锚点字段而校验结果为草稿缺少锚点字段"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "对同一规则与草稿调用标签投影"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被拒绝，不生成任何标签"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:projectTags",
+                  "fn:validateEnvelope"
+                ]
+              }
+            ]
+          },
+          {
             "id": "tag-projection-union",
-            "title": "标签投影仅在信封校验通过后执行，并无损保留来源与注入标签",
-            "description": "合并上游自带标签与映射规则注入标签，既不丢失上游元数据也不遗漏中枢打标。",
+            "title": "标签投影只在通过校验后执行，并保留来源标签与注入标签",
+            "description": "合并草稿的来源标签与规则注入的标签，既不丢来源标签，也不漏掉规则注入的标签。",
             "sourceKeys": [
               "fn:projectTags",
               "fn:law_projectTagsPreservesSourceAndInjected"
@@ -196,16 +283,16 @@
             "scenarios": [
               {
                 "id": "law-tags-union",
-                "title": "定律：合法信封投影结果同时包含全部来源标签与注入标签",
+                "title": "定律：通过校验的草稿，投影结果同时包含来源标签与注入标签",
                 "kind": "law",
                 "tags": [
-                  "代数定律",
-                  "元数据打标"
+                  "定律",
+                  "标签投影"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "信封草稿通过校验，自带来源标签 tSrc，规则配置了注入标签 tInj"
+                    "text": "一份修订版本与规则相同、只带锚点字段的标准独立商品草稿通过信封校验，草稿带一个来源标签，规则注入一个标签"
                   },
                   {
                     "keyword": "When",
@@ -213,7 +300,7 @@
                   },
                   {
                     "keyword": "Then",
-                    "text": "投影结果集合同时包含 tSrc 与 tInj"
+                    "text": "投影结果同时包含这个来源标签与这个注入标签"
                   }
                 ],
                 "sourceKeys": [
@@ -227,15 +314,16 @@
       }
     },
     "module": {
-      "version": "sha256:6be99925aacae9ae",
-      "title": "信封映射与打标代数",
-      "summary": "定义上游交易信封的模式版本校验、标准商品与嵌入式衍生品字段完整性规则及标签投影代数（REQ-2）。",
-      "description": "面对多家上游交易提供商差异化的接口载荷，本理论负责在构造可写信封前执行失败封闭（fail-closed）校验：核对模式版本、强制校验必填锚点字段、对不单独划设商品的嵌入式衍生品追加特殊字段校验，并在校验通过后将上游来源标签与规则注入标签合并投影。"
+      "version": "sha256:3c7de5561c001e1a",
+      "title": "信封映射与标签投影",
+      "summary": "定义按上游接入的每项写能力各自安装的信封映射规则、信封草稿的逐项校验，以及校验通过后的标签投影（REQ-2）。",
+      "description": "信封草稿是准备写往上游的可写对象。信封映射规则按上游接入的每项写能力各装一份：同一个上游接入可以有若干份规则，分别对应它的不同写能力；一个上游接入也可以一份规则都没有，只要它的写能力都不声明为可用。只有已装规则的写能力才允许声明为可用，所以每项可用的写能力都有对应规则。每份草稿按它要写入的上游接入与写能力所对应的那份规则，依同一套检查步骤逐项核对：先核对修订版本，再核对规则要求的锚点字段；草稿为嵌入式衍生品时，还要核对规则是否配置了衍生品特殊字段，以及草稿是否带齐这些字段。任一项不通过即返回对应原因。全部通过后，才把草稿的来源标签与规则注入的标签合并为输出标签。模块末尾的三条定律分别检验修订版本不一致、嵌入式衍生品缺少衍生品特殊字段，以及标签投影保留两类标签。"
     },
     "type:ContractMode": {
       "version": "sha256:fa97df7296bd9188",
       "title": "合约形态",
-      "summary": "区分标准独立交易商品与通过特殊字段表达的嵌入式衍生品合约。",
+      "summary": "区分标准独立商品与嵌入式衍生品两种合约形态。",
+      "description": "标准独立商品是单独成为一个商品的合约；嵌入式衍生品是不单独划为商品的衍生品交易，需要做衍生品特殊字段处理。两者在校验中的区别只在衍生品检查：标准独立商品不做衍生品检查，嵌入式衍生品还要检查规则是否配置了衍生品特殊字段、草稿是否带齐这些字段。",
       "quotes": {
         "StandaloneInstrument": "标准独立商品",
         "EmbeddedDerivative": "嵌入式衍生品"
@@ -244,25 +332,36 @@
     "type:EnvelopeDraft": {
       "version": "sha256:bbcd7d5c00a6c839",
       "title": "待校验信封草稿",
-      "summary": "承载上游输入经初步整理后的模式版本、合约形态、实际携带字段集合与上游来源标签集合。",
-      "description": "由适配器构造后送入 validateEnvelope 接受失败封闭校验，字段包括草稿声明的模式版本（schemaVer）、合约形态（mode）、已携带的字段号集合（presentFields）以及上游自带标签（sourceTags）。"
+      "summary": "一份待检查的信封草稿，记录它声明的修订版本、合约形态、实际携带的字段号与来源标签。",
+      "description": "信封校验先核对草稿声明的修订版本与规则是否一致，再核对草稿携带的字段号是否满足规则：规则的锚点字段必须全部带齐。草稿为嵌入式衍生品时，还要先检查规则的字段表中是否有衍生品特殊字段（一个都没有则不通过，返回规则未配置衍生品特殊字段），再检查草稿是否带齐规则配置的全部衍生品特殊字段。合约形态只决定这两项衍生品检查是否进行；标准独立商品草稿不做这两项。草稿通过校验后，其来源标签才参与标签投影。"
     },
     "type:EnvelopeRule": {
-      "version": "sha256:26380df26dc87a89",
+      "version": "sha256:e284b93fa5201fd3",
       "title": "信封映射规则",
-      "summary": "描述某一上游接入规则期望的模式版本、必填锚点字段、衍生品特殊字段以及需注入的元数据标签。",
-      "description": "包含规则期望的模式版本号（schemaVer）、至少一个必填锚点字段（anchorFields）、嵌入式衍生品要求的特殊字段集合（derivativeFields）与规则注入标签集合（injectedTags）。类型不变式约束锚点字段与衍生品特殊字段必须互斥，避免同一字段号同时承担两类语义。"
+      "summary": "描述某一上游接入的某项写能力的信封映射规则：期望的修订版本、各字段号承担的角色，以及注入的标签。",
+      "description": "规则包含三部分：期望的修订版本；字段表，每个字段号承担一种角色；注入标签集合。数据一致性规则：字段表中至少有一个锚点字段；没有锚点字段的规则不成立，构造不出来。（REQ-2）"
+    },
+    "type:FieldRole": {
+      "version": "sha256:b9c03108bb7e5dc3",
+      "title": "字段角色",
+      "summary": "规则中每个字段号承担的角色：锚点字段或衍生品特殊字段。",
+      "description": "锚点字段在任何合约形态下都必须带齐；衍生品特殊字段只在草稿为嵌入式衍生品时才要求带齐。规则中每个字段号只承担一种角色。",
+      "quotes": {
+        "Anchor": "锚点字段",
+        "Derivative": "衍生品特殊字段"
+      }
     },
     "type:MappingCheck": {
       "version": "sha256:060f626c3317bd07",
-      "title": "信封校验判定",
-      "summary": "表示信封映射校验的最终结果：校验通过，或按固定优先级返回具体拒绝原因。",
+      "title": "信封校验结果",
+      "summary": "表示信封校验的结果：信封校验通过，或四种未通过原因之一。",
+      "description": "校验按修订版本、锚点字段、规则的衍生品特殊字段配置、草稿的衍生品特殊字段的顺序进行，遇到第一个未通过的检查即返回对应原因；全部检查通过才返回信封校验通过。后两项只对嵌入式衍生品草稿进行，标准独立商品草稿只做前两项。",
       "quotes": {
         "EnvelopeValid": "信封校验通过",
-        "VersionMismatch": "模式版本不匹配",
-        "MissingAnchorField": "缺少必填锚点字段",
-        "MissingDerivativeRule": "缺少衍生品映射规则",
-        "MissingDerivativeField": "缺少衍生品特殊字段"
+        "VersionMismatch": "修订版本不匹配",
+        "MissingAnchorField": "草稿缺少锚点字段",
+        "MissingDerivativeRule": "规则未配置衍生品特殊字段",
+        "MissingDerivativeField": "草稿缺少衍生品特殊字段"
       }
     }
   }

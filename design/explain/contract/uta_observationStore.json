@@ -3,108 +3,123 @@
   "carrier": "vdm",
   "module": "uta_observationStore",
   "items": {
-    "field:compacted": {
-      "version": "sha256:a8b0b391aed9359e",
-      "title": "已裁剪位点集",
-      "summary": "记录已经从保留窗口中裁剪清理的观测位点集合。",
-      "description": "已进入本集合的位点不可再被追加负向撤回，也不可被纳入新的依据钉住集合，体现不可逆的日志保留裁剪边界。"
-    },
-    "field:epochOf": {
-      "version": "sha256:d28ae99ba3220ac3",
-      "title": "位点所属纪元号",
-      "summary": "记录每条观测位点产生于其所属数据流的哪一个观测纪元。",
-      "description": "通过单调递增的纪元号隔离断连重连或快照重置前后的观测序列，防止跨纪元错误撤回或倒退写入。"
-    },
-    "field:liveEpochPos": {
-      "version": "sha256:4b86324d64c95023",
-      "title": "活跃纪元位点集",
-      "summary": "保存各数据流当前最新活跃纪元内尚未被裁剪的观测位点。",
-      "description": "当某条数据流开启新纪元时，该流旧纪元的位点会从本集合移除；裁剪操作也会将目标位点从此集合剔除，其他流不受影响。"
+    "field:log": {
+      "version": "sha256:e98a2cf74d1baaf4",
+      "title": "观察日志",
+      "summary": "日志中每个位点对应的一条日志记录。",
+      "description": "只增不删：纪元起点、正向观察与撤回记录只会追加进来，裁剪只改变既有记录的保留状态，记录内容始终不变。"
     },
     "field:pins": {
-      "version": "sha256:8516a956ced140d5",
-      "title": "活跃依据钉住表",
-      "summary": "记录每个生效中的钉住标识所保护的观测依据位点集合。",
-      "description": "每个钉住标识对应一组非空的受保护观测位点；只要仍有任意钉住指向某个位点，该位点就严禁被日志裁剪操作移除。"
+      "version": "sha256:b42dd9b570aa2a82",
+      "title": "钉住依据表",
+      "summary": "每个登记中的钉住标识所保护的一组依据位点。",
+      "description": "每组依据位点都非空；只要有任一登记的钉住保护了某位点，该位点就不得被裁剪。钉住只阻止裁剪，不阻止之后对该位点的撤回。"
     },
-    "field:signOf": {
-      "version": "sha256:c5ef39fdd36364bc",
-      "title": "位点增量符号",
-      "summary": "记录每条观测位点是正向观测增量还是负向撤回增量。",
-      "description": "标明每条日志记录在可撤回增量代数中的正负方向，与撤回指向表共同决定哪些位点当前仍处于净有效状态。"
+    "fn:activeObservations": {
+      "version": "sha256:026f541b0318d08a",
+      "title": "净有效观察",
+      "summary": "各观察流当前纪元中未被撤回、也未被裁剪的正向观察。",
+      "description": "登记撤回或钉住依据时，只能针对其中的位点。该集合不单独保存，每次由观察日志与保留状态算出。（REQ-1、REQ-3）"
     },
-    "field:streamOf": {
-      "version": "sha256:55614abbfb9df227",
-      "title": "位点所属数据流",
-      "summary": "记录每条已写入的观测位点归属于哪一条只读数据流。",
-      "description": "建立观测位点标识到只读数据流键的归属映射，确保同一条撤回关系与纪元递增约束始终限定在同一数据流内部。"
+    "fn:compactedPositions": {
+      "version": "sha256:b262a658fbfca165",
+      "title": "已裁剪位点",
+      "summary": "保留状态为已裁剪的全部位点集合。",
+      "description": "由各条日志记录的保留状态汇总得到，纪元起点、正向观察与撤回记录均可能出现在其中。（REQ-1）"
     },
-    "field:supersedes": {
-      "version": "sha256:f7ed82d7d1f28aa6",
-      "title": "负向撤回指向表",
-      "summary": "记录每条负向撤回位点所精确抵消的那一条正向观测位点。",
-      "description": "建立负向位点到被撤回正向位点的一对一单射血缘，禁止对负向位点再次撤回或对同一正向位点重复撤回。"
+    "fn:epochsIn": {
+      "version": "sha256:d35decba9963e936",
+      "title": "单条记录开启的纪元",
+      "summary": "一条日志内容在指定观察流上开启的纪元，只有纪元起点能开启纪元。",
+      "description": "若该内容是指定观察流的纪元起点，结果为它的纪元号；其余情况，包括其他观察流的纪元起点以及所有正向观察和撤回记录，结果均为空。"
+    },
+    "fn:isCurrentPlus": {
+      "version": "sha256:b7f168ce39bdd2d4",
+      "title": "当前纪元的正向观察",
+      "summary": "判断一条日志内容是否为其观察流当前纪元中的正向观察。",
+      "description": "只有正向观察可能得到“是”，且其纪元号须是该流已开启纪元中的最大者；纪元起点与撤回记录一律为“否”。"
+    },
+    "fn:plusPositions": {
+      "version": "sha256:26bbe6ce2e7ffdeb",
+      "title": "全部正向观察位点",
+      "summary": "日志中所有正向观察的位点集合。",
+      "description": "不论该观察是否已被撤回或已被裁剪，只要其记录是正向观察就计入。"
+    },
+    "fn:retractions": {
+      "version": "sha256:4e3ab2c21f2a2f07",
+      "title": "撤回关系",
+      "summary": "每条撤回记录所指向的被撤回位点。",
+      "description": "汇总日志中全部撤回记录，不论其保留状态如何。撤回关系用于判断某观察是否已被撤回，以及裁剪时保持撤回对成对。（REQ-1）"
+    },
+    "fn:streamEpochs": {
+      "version": "sha256:4559caa104adae2e",
+      "title": "该流开启过的纪元",
+      "summary": "指定观察流在整本日志中开启过的全部纪元号。",
+      "description": "汇总日志中该流的全部纪元起点，不论其是否已被裁剪。它决定开启新纪元与追加正向观察时的先后要求，并用于判断一条正向观察是否属于该流的当前纪元。（REQ-3）"
     },
     "gherkin": {
-      "version": "sha256:33386c3bdb11c870",
+      "version": "sha256:ade659a125f4094a",
       "gherkin": {
-        "feature": "可撤回观察日志存储（uta_observationStore）",
-        "narrative": "持久化只读观察流的纪元锚点、正向观察与负向撤回谱系，提供依据钉住防裁剪保护与双向闭合日志裁剪。",
+        "feature": "可撤回观察日志存储",
+        "narrative": "保存只读观察流的纪元起点、正向观察与撤回记录，提供钉住依据，并在保护撤回对的前提下裁剪日志记录。",
         "background": [
           {
             "keyword": "Given",
-            "text": "观察日志维护位点归属流、纪元、正负符号、撤回映射、当前纪元活跃集、已裁剪集与活跃钉住表"
+            "text": "观察日志由纪元起点、正向观察与撤回记录组成，每条记录带有仍保留或已裁剪的保留状态；钉住依据表记录每个钉住标识保护的一组依据"
           }
         ],
         "rules": [
           {
-            "id": "journal-invariant",
-            "title": "日志谱系、钉住集合与已裁剪集合在任意操作后保持完全一致",
-            "description": "始终满足可撤回增量谱系合法性、双向闭合裁剪约束，且每条活跃钉住凭据均非空、指向已登记位点且与已裁剪集合无交集。",
+            "id": "log-integrity",
+            "title": "观察日志与钉住依据表在任何操作后都保持一致",
+            "description": "无论按什么顺序开启纪元、追加观察、撤回、钉住与裁剪，日志与钉住依据表都满足数据一致性规则。",
             "sourceKeys": [
+              "type:Lineage",
               "inv:state"
             ],
             "scenarios": [
               {
-                "id": "journal-inv-guard",
-                "title": "已钉住位点与已裁剪位点严格互斥且钉住集合非空",
+                "id": "state-consistent-after-sequence",
+                "title": "被钉住的依据始终是未裁剪的正向观察，裁剪对撤回对保持成对",
                 "kind": "invariant",
                 "tags": [
-                  "状态铁律"
+                  "数据一致性"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "观察日志经过任意纪元切换、正负追加、钉住解钉与日志裁剪序列"
+                    "text": "观察日志经过任意纪元开启、正向追加、撤回、钉住、解除钉住与裁剪的顺序"
                   },
                   {
                     "keyword": "When",
-                    "text": "校验日志状态不变量"
+                    "text": "检查日志与钉住依据表的一致性"
                   },
                   {
                     "keyword": "Then",
-                    "text": "所有钉住集合非空且未被裁剪，已裁剪集合满足撤回对双向闭合，谱系合法性恒成立"
+                    "text": "每个被钉住的位点都是日志中的正向观察且未被裁剪；每条撤回记录与其被撤回的观察同时已裁剪或同时仍保留"
                   }
                 ],
                 "sourceKeys": [
-                  "inv:state"
+                  "inv:state",
+                  "type:Lineage"
                 ]
               }
             ]
           },
           {
-            "id": "monotonic-epoch-and-append",
-            "title": "开启新纪元严格递增并清空同流旧纪元活跃集；仅在当前最新纪元追加观察",
-            "description": "断线重连开启新纪元时写入缺口锚点并淘汰同流旧纪元位点，确保基于旧纪元的依据自动失效。",
+            "id": "epoch-retires-older",
+            "title": "开启新纪元后，旧纪元的正向观察不再是净有效观察",
+            "description": "旧纪元的正向观察退出净有效观察，但它们的记录与纪元起点仍留在日志中。",
             "sourceKeys": [
               "op:openEpoch",
               "op:appendPlus",
-              "op:appendMinus"
+              "fn:activeObservations",
+              "fn:isCurrentPlus"
             ],
             "scenarios": [
               {
-                "id": "open-epoch-clears-old",
-                "title": "为观察流开启更高纪元时仅淘汰该流的旧纪元活跃位点",
+                "id": "open-epoch-retires-old",
+                "title": "为观察流开启更高纪元后，旧纪元的正向观察不再属于净有效观察",
                 "kind": "behavior",
                 "tags": [
                   "纪元切换"
@@ -112,15 +127,41 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "新纪元号严格大于该流所有历史位点的纪元号，且锚点位点尚未使用"
+                    "text": "某观察流已开启纪元 3，纪元 3 中有一条未被撤回、未被裁剪的正向观察"
                   },
                   {
                     "keyword": "When",
-                    "text": "开启新纪元并写入纪元锚点位点"
+                    "text": "为该观察流开启纪元 4 并写入纪元起点"
                   },
                   {
                     "keyword": "Then",
-                    "text": "记录锚点位点归属与新纪元，同时将该流原有活跃位点全部移出当前活跃集（不影响其他流）"
+                    "text": "纪元 3 的正向观察不再属于净有效观察，但其记录仍留在日志中；纪元起点本身不是观察"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:openEpoch",
+                  "fn:activeObservations"
+                ]
+              },
+              {
+                "id": "open-epoch-must-be-newer",
+                "title": "开启的纪元不高于已开启的最大纪元时，调用被拒绝",
+                "kind": "refusal",
+                "tags": [
+                  "纪元切换"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "某观察流已开启的最大纪元为 4"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试为该观察流开启纪元 4 或更小的纪元"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被拒绝，日志不变"
                   }
                 ],
                 "sourceKeys": [
@@ -128,24 +169,51 @@
                 ]
               },
               {
-                "id": "append-plus-latest-epoch",
-                "title": "正向观察只能追加到已开启的当前最新纪元",
-                "kind": "behavior",
+                "id": "open-epoch-after-compacted-anchor",
+                "title": "已裁剪的纪元起点仍计入该流开启过的纪元，开启不高于它的纪元时调用被拒绝",
+                "kind": "refusal",
+                "tags": [
+                  "纪元切换"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "某观察流的纪元 4 起点已被裁剪，且纪元 4 是该流已开启的最大纪元"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试为该观察流开启纪元 4 或更小的纪元"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被拒绝，日志不变"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:openEpoch",
+                  "fn:streamEpochs",
+                  "op:compactObs"
+                ]
+              },
+              {
+                "id": "append-plus-current-only",
+                "title": "以未开启的纪元或已过去的纪元追加正向观察时，调用被拒绝",
+                "kind": "refusal",
                 "tags": [
                   "正向追加"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "目标观察流已开启该纪元且不存在更高纪元，且新位点尚未使用"
+                    "text": "某观察流已开启纪元 3 和纪元 4，且纪元 4 为最新"
                   },
                   {
                     "keyword": "When",
-                    "text": "追加正向观察位点"
+                    "text": "尝试以纪元 3 或从未开启的纪元追加正向观察"
                   },
                   {
                     "keyword": "Then",
-                    "text": "新位点记为正向增量并加入当前纪元活跃集"
+                    "text": "调用被拒绝，日志不变"
                   }
                 ],
                 "sourceKeys": [
@@ -153,95 +221,347 @@
                 ]
               },
               {
-                "id": "append-minus-only-net-active",
-                "title": "负向撤回只能针对当前净有效且未裁剪的正向位点追加",
+                "id": "append-plus-current-epoch",
+                "title": "以当前最新纪元追加正向观察，新观察立即成为净有效观察",
                 "kind": "behavior",
                 "tags": [
-                  "负差分撤回"
+                  "正向追加"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "目标位点属于当前净有效且未裁剪集合，且负向位点标识尚未使用"
+                    "text": "某观察流当前纪元为 4，且新位点标识未被登记"
                   },
                   {
                     "keyword": "When",
-                    "text": "追加指向目标位点的负向撤回"
+                    "text": "以纪元 4 追加正向观察"
                   },
                   {
                     "keyword": "Then",
-                    "text": "负向位点继承目标的流与纪元、记为负向并建立撤回指向，加入当前纪元活跃集"
-                  },
-                  {
-                    "keyword": "And",
-                    "text": "若目标已被撤回、已换代或已裁剪，则调用被契约拒绝"
+                    "text": "日志新增一条仍保留的正向观察，并成为该流当前纪元的净有效观察"
                   }
                 ],
                 "sourceKeys": [
-                  "op:appendMinus"
+                  "op:appendPlus",
+                  "fn:isCurrentPlus"
                 ]
               }
             ]
           },
           {
-            "id": "pin-and-closed-compaction",
-            "title": "仅允许钉住健全依据，且日志裁剪必须避开钉住并成对闭合回收",
-            "description": "放行前钉住保护观测依据免遭保留期回收，解钉后可由裁剪器按双向闭合规则安全回收。",
+            "id": "net-active-definition",
+            "title": "净有效观察只来自各流当前纪元，并排除已撤回与已裁剪的位点",
+            "description": "净有效观察是算出的结果，不单独保存；登记撤回或钉住依据时，只能针对其中的位点。",
+            "sourceKeys": [
+              "fn:activeObservations",
+              "fn:compactedPositions",
+              "fn:retractions"
+            ],
+            "scenarios": [
+              {
+                "id": "net-active-excludes-retracted-and-compacted",
+                "title": "当前纪元中已撤回或已裁剪的正向观察不在净有效观察中",
+                "kind": "behavior",
+                "tags": [
+                  "净有效观察"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "某观察流当前纪元中，一条正向观察已被撤回，另一条已被裁剪，第三条既未被撤回也未被裁剪"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "查询净有效观察"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "前两条都不在结果中，只有第三条在结果中"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:activeObservations",
+                  "fn:retractions",
+                  "fn:compactedPositions"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "retraction-once-net-active",
+            "title": "撤回只能作用于当前净有效的正向观察，且每条观察只撤回一次",
+            "description": "撤回记录只保存被撤回的位点，不另行记录观察流与纪元，也不计入净有效观察；撤回不改写原记录。",
+            "sourceKeys": [
+              "op:appendMinus",
+              "fn:retractions"
+            ],
+            "scenarios": [
+              {
+                "id": "retract-net-active",
+                "title": "撤回当前净有效的正向观察时，日志追加撤回记录，该观察的日志记录保持不变",
+                "kind": "behavior",
+                "tags": [
+                  "撤回"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "某正向观察位于其流的当前纪元，未被撤回，也未被裁剪，且新撤回位点标识未被登记"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "追加指向该观察的撤回记录"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "日志新增一条仍保留的撤回记录；该观察从此不再属于净有效观察，但它自己的记录保持不变"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:appendMinus"
+                ]
+              },
+              {
+                "id": "retract-refused",
+                "title": "所指向的位点不是净有效观察，或新撤回位点标识已被登记时，调用被拒绝",
+                "kind": "refusal",
+                "tags": [
+                  "撤回"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "所指向的位点已被撤回、已被裁剪、不在当前纪元，或本身是撤回记录或纪元起点；或新撤回位点标识已被登记"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试追加指向该位点的撤回记录"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被拒绝，日志不变"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:appendMinus"
+                ]
+              },
+              {
+                "id": "retract-pinned-allowed",
+                "title": "被钉住的正向观察仍可被撤回，但钉住继续阻止它被裁剪",
+                "kind": "behavior",
+                "tags": [
+                  "撤回",
+                  "钉住依据"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "某正向观察已被钉住，且仍是净有效观察"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "追加指向该观察的撤回记录"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "撤回记录写入日志，该观察仍不能被裁剪"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:appendMinus",
+                  "field:pins"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "pin-and-compaction",
+            "title": "钉住依据保护观察不被裁剪，裁剪只改保留状态且撤回对成对",
+            "description": "裁剪不删除记录，只把保留状态改为已裁剪；钉住只阻止裁剪，不阻止撤回。",
             "sourceKeys": [
               "op:pinBasis",
               "op:unpinBasis",
-              "op:compactObs"
+              "op:compactObs",
+              "field:pins"
             ],
             "scenarios": [
               {
                 "id": "pin-sound-basis",
-                "title": "对当前健全的非空依据集合登记钉住凭据",
+                "title": "对当前净有效的非空依据集合登记钉住",
                 "kind": "behavior",
                 "tags": [
-                  "依据钉住"
+                  "钉住依据"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "凭据标识未使用，且依据集合非空并全部属于当前净有效未裁剪观测"
+                    "text": "钉住标识未被登记，且依据集合非空，全部属于净有效观察"
                   },
                   {
                     "keyword": "When",
-                    "text": "调用钉住依据端口"
+                    "text": "钉住这组依据"
                   },
                   {
                     "keyword": "Then",
-                    "text": "登记钉住凭据以阻断裁剪；后续调用解钉端口可安全移除保护"
+                    "text": "钉住依据表登记该标识与这组依据；在解除钉住之前，这些观察不能被裁剪"
                   }
                 ],
                 "sourceKeys": [
-                  "op:pinBasis",
+                  "op:pinBasis"
+                ]
+              },
+              {
+                "id": "pin-refused-unsound",
+                "title": "钉住标识已被登记，或依据集合含有非净有效观察时，调用被拒绝",
+                "kind": "refusal",
+                "tags": [
+                  "钉住依据"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "钉住标识已被登记，或依据集合中含有已撤回、已裁剪、属于更早纪元，或不是正向观察的位点"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试钉住这组依据"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被拒绝，钉住依据表不变"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:pinBasis"
+                ]
+              },
+              {
+                "id": "unpin-releases-protection",
+                "title": "解除钉住后，依据若不再被其他钉住保护便可参与裁剪",
+                "kind": "behavior",
+                "tags": [
+                  "钉住依据"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "某钉住标识已登记，且其依据中的每个位点都不被其他钉住保护"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "解除该钉住"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "钉住依据表移除该标识，这些观察此后可参与裁剪"
+                  }
+                ],
+                "sourceKeys": [
                   "op:unpinBasis"
                 ]
               },
               {
-                "id": "compact-enforces-closure-and-pins",
-                "title": "裁剪触碰已钉住位点或拆散撤回对时被契约拒绝，合法闭合裁剪生效",
-                "kind": "refusal",
+                "id": "unpin-unknown-is-noop",
+                "title": "解除未登记的钉住标识不改变任何状态",
+                "kind": "behavior",
                 "tags": [
-                  "闭合裁剪"
+                  "钉住依据"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "待裁剪集合包含任一被钉住位点，或仅包含撤回对的正向/负向单边"
+                    "text": "钉住标识未被登记"
                   },
                   {
                     "keyword": "When",
-                    "text": "尝试执行日志裁剪"
+                    "text": "解除该钉住"
                   },
                   {
                     "keyword": "Then",
-                    "text": "调用被契约拒绝；只有未钉住且满足双向闭合的集合才允许写入已裁剪集并移出活跃集"
+                    "text": "钉住依据表与观察日志均不改变"
                   }
                 ],
                 "sourceKeys": [
-                  "op:compactObs"
+                  "op:unpinBasis"
+                ]
+              },
+              {
+                "id": "compact-keeps-records",
+                "title": "裁剪满足闭合与钉住条件的记录时，记录内容与撤回关系原样保留",
+                "kind": "behavior",
+                "tags": [
+                  "裁剪"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "待裁剪的位点均已登记，不含被钉住的位点，且与已裁剪位点合并后，每条撤回记录与其被撤回的观察要么同时已裁剪，要么同时仍保留"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "裁剪这些位点"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "这些记录的保留状态改为已裁剪，记录内容与撤回关系原样保留在日志中"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:compactObs",
+                  "fn:compactedPositions"
+                ]
+              },
+              {
+                "id": "compact-refused-pinned",
+                "title": "待裁剪集合中含有被钉住的位点时，调用被拒绝",
+                "kind": "refusal",
+                "tags": [
+                  "裁剪"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "待裁剪集合中含有被钉住的位点"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试裁剪该集合"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被拒绝，日志不变"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:compactObs",
+                  "field:pins"
+                ]
+              },
+              {
+                "id": "compact-refused-split-pair",
+                "title": "撤回对的另一边仍保留、待裁剪集合只含其中一边时，调用被拒绝",
+                "kind": "refusal",
+                "tags": [
+                  "裁剪"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "待裁剪集合只包含撤回记录而其被撤回的观察仍保留，或只包含被撤回的观察而其撤回记录仍保留"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "尝试裁剪该集合"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "调用被拒绝，日志不变"
+                  }
+                ],
+                "sourceKeys": [
+                  "op:compactObs",
+                  "fn:retractions"
                 ]
               }
             ]
@@ -250,70 +570,116 @@
       }
     },
     "inv:state": {
-      "version": "sha256:bfd84fc53da59a1d",
-      "title": "谱系合法、最新纪元活跃、裁剪闭合与正向钉住不变量",
-      "summary": "保证全日志满足可撤回增量谱系合法性、活跃集与已裁剪集互斥且仅留最新纪元、裁剪双向闭合且钉住仅覆盖未裁剪正向位点。",
-      "description": "同时守住全部底线：所有位点的流属、纪元、符号与撤回指向满足合法谱系约束；活跃纪元集与已裁剪集均为已登记位点且严格不相交；活跃纪元集中的每条位点均属于其所在流的当前最大纪元；已裁剪集合对撤回对满足双向闭合；每个钉住集合非空、全部为已登记且未裁剪的「正向」观测位点。"
+      "version": "sha256:18f7272170e62253",
+      "title": "钉住依据与裁剪的一致性规则",
+      "summary": "被钉住的依据必须是日志中的正向观察且未被裁剪，裁剪须对撤回对成对闭合。",
+      "description": "每个登记中的钉住依据位点都是观察日志里的正向观察，并且没有任何一个已被裁剪；撤回记录与其被撤回的观察要么同时已裁剪，要么同时仍保留。观察日志本身还须满足它自身的数据一致性规则。"
     },
     "module": {
-      "version": "sha256:736a1927fcc48631",
+      "version": "sha256:0b8049666c8170dd",
       "title": "观察日志存储",
-      "summary": "按可撤回增量代数维护只读观察流的纪元锚点、正负差分血缘、依据钉住与双向闭合裁剪（REQ-1、REQ-3）。",
-      "description": "持久保存只读数据源与派生指标的可撤回观察事件流，保证纪元单调前进、负向撤回精确抵消同流同纪元正向记录、审批与业务依据可被钉住免受裁剪，且日志裁剪对撤回对严格双向闭合。"
+      "summary": "按可撤回的增量记录维护只读观察流的纪元起点、正向观察与撤回记录，并以钉住依据与成对闭合的裁剪保护日志（REQ-1、REQ-3）。",
+      "description": "保存只读观察流的全部日志记录，即纪元起点、正向观察与撤回记录。每个观察流随纪元推进；撤回不改写原记录，而是追加一条撤回记录；依据可被钉住，钉住期间相关观察不得被裁剪；裁剪只改变记录的保留状态，且撤回记录与其被撤回的观察须同时保留或同时裁剪。"
     },
     "op:appendMinus": {
-      "version": "sha256:f0bf1521cdae7b97",
-      "title": "追加负向撤回增量",
-      "summary": "对一条当前净有效且未被裁剪的正向观测位点追加同流同纪元的负向撤回记录。",
-      "description": "要求新撤回位点标识未使用，且被撤回位点必须属于当前活跃纪元内尚未被撤回、也未被裁剪的正向观测位点。执行后自动继承原位点的流属与纪元号，标记为负向增量、建立撤回指向并将其纳入活跃纪元位点集。"
+      "version": "sha256:0383e8dd4646b7e2",
+      "title": "追加撤回记录",
+      "summary": "撤回一条当前净有效的正向观察，在日志中追加一条撤回记录。",
+      "description": "调用前提：新位点标识未被登记；被撤回的位点当前属于净有效观察，即位于其流的当前纪元、未被撤回、也未被裁剪。结果承诺：日志新增一条仍保留的撤回记录并指向该位点，被撤回的观察从此不再属于净有效观察；原有记录保持不变，被钉住的观察同样可以被撤回。（REQ-1）"
     },
     "op:appendPlus": {
-      "version": "sha256:b6da236e37818409",
-      "title": "追加正向观测增量",
-      "summary": "向指定数据流的当前最新纪元追加一条新的正向观测记录。",
-      "description": "要求新位点标识未使用、目标纪元已在该数据流中开启且不得落后于该流当前最大纪元号。执行后将该位点以正向增量登记到对应流和纪元，并纳入活跃纪元位点集。"
+      "version": "sha256:13f2cd8dc96c8eb8",
+      "title": "追加正向观察",
+      "summary": "向某观察流的当前最新纪元追加一条正向观察。",
+      "description": "调用前提：新位点标识未被登记；指定纪元已由该观察流开启，并且是其中最大的一个，不能落后于当前纪元。结果承诺：日志新增一条仍保留的正向观察，并立即成为该流当前纪元的净有效观察。（REQ-3）"
     },
     "op:compactObs": {
-      "version": "sha256:6bc4e7192962a010",
-      "title": "双向闭合裁剪观测记录",
-      "summary": "在保护全部被钉住位点且撤回对成对同进同出的前提下，裁剪指定的观测位点集合。",
-      "description": "要求目标集合均为已登记位点、与所有被钉住位点毫无交集，且合并进已裁剪集合后每一组撤回对要么同时保留、要么同时裁剪（杜绝悬空撤回或复活已撤回记录）。通过后将目标位点并入已裁剪集合并移出活跃纪元位点集。"
+      "version": "sha256:045c111fded074ed",
+      "title": "裁剪日志记录",
+      "summary": "把指定的日志记录标记为已裁剪，内容保留，并保证撤回对不被拆散。",
+      "description": "调用前提：目标位点均已登记；目标中不含任何被钉住的位点；裁剪后每条撤回记录与其被撤回的观察要么同时已裁剪，要么同时仍保留。结果承诺：目标记录的保留状态改为已裁剪，记录内容与撤回关系原样留在日志中。目标可以是纪元起点、正向观察或撤回记录中的任意一种。（REQ-1）"
     },
     "op:openEpoch": {
-      "version": "sha256:34a4bbc836745cea",
-      "title": "开启新观测纪元",
-      "summary": "为指定数据流推进到严格更高的纪元并写入新的正向起始锚点，同时淘汰该流旧纪元的活跃位点。",
-      "description": "要求新位点标识未使用，且新纪元号严格大于该数据流历史出现过的所有纪元号。执行后登记该起始锚点为新纪元的正向位点，并将该数据流此前旧纪元的全部位点移出活跃纪元位点集。"
+      "version": "sha256:ba6af032422969c2",
+      "title": "开启新纪元",
+      "summary": "为某观察流开启一个比其已有纪元都大的新纪元，并写入纪元起点。",
+      "description": "调用前提：新位点标识未被登记，且新纪元号严格大于该观察流已开启过的全部纪元号；若该流从未开启过纪元，则只需位点标识未被登记。结果承诺：日志新增一条仍保留的纪元起点；该流此前纪元的正向观察不再属于净有效观察，但其记录仍留在日志中。（REQ-3）"
     },
     "op:pinBasis": {
-      "version": "sha256:e5e365a182cd0219",
-      "title": "钉住观测依据",
-      "summary": "用全新钉住标识锁定一组当前净有效且未被裁剪的观测依据位点，防止其被提前裁剪。",
-      "description": "要求钉住标识尚未使用，且待钉住的依据集合满足依据健全性（非空，且其中全部位点均属于当前活跃纪元内的净有效未裁剪正向记录）。成功后该依据集合受裁剪保护直至显式解除。"
+      "version": "sha256:ef61d0d505cab421",
+      "title": "钉住依据",
+      "summary": "用一个新的钉住标识登记一组当前净有效的观察依据，防止其被裁剪。",
+      "description": "调用前提：钉住标识当前未被登记；依据集合非空，且全部属于净有效观察。结果承诺：钉住依据表登记该标识与这组依据，在解除钉住之前这些观察不能被裁剪。（REQ-1）"
     },
     "op:unpinBasis": {
       "version": "sha256:6b899507c45b228c",
-      "title": "解除观测依据钉住",
-      "summary": "撤销指定钉住标识对观测位点的裁剪保护。",
-      "description": "将该钉住标识从活跃依据钉住表中移除；若对应位点不再被其他钉住标识引用，后续便可按闭合规则参与日志裁剪。"
+      "title": "解除钉住",
+      "summary": "撤销一个钉住标识对观察依据的裁剪保护。",
+      "description": "调用不设前提。若该钉住标识已登记，则将它从钉住依据表中移除，其中的依据若不再被其他钉住保护，便可参与之后的裁剪；若未登记，则不产生任何改动。"
     },
     "state:Journal": {
-      "version": "sha256:b16ee15c42e3972b",
-      "title": "可撤回观察日志状态",
-      "summary": "记录全部观测位点的流属、纪元、符号与撤回血缘，以及活跃纪元、已裁剪与钉住保护集合。",
-      "description": "完整持有观察日志的拓扑与生命周期状态，既追踪每条位点的静态血缘归属，也实时维护当前活跃纪元内的有效位点、历史已裁剪位点及正在受保护的业务依据集合。"
+      "version": "sha256:1d5f1401d9dd6689",
+      "title": "观察日志与钉住依据表",
+      "summary": "由观察日志与钉住依据表组成的全部状态，开始时两者均为空。",
+      "description": "观察日志是每个位点到一条日志记录的映射；钉住依据表是每个钉住标识到一组受保护依据位点的映射。当前的净有效观察与已裁剪位点都不另行保存，而是由观察日志算出。"
+    },
+    "type:Anchor": {
+      "version": "sha256:ee3edde2b43d87f5",
+      "title": "纪元起点",
+      "summary": "某观察流进入新纪元时写入的一条日志内容，记录该流与纪元号。",
+      "description": "纪元起点只表示该流从此进入新纪元，它本身不是观察，不会出现在净有效观察中。同一观察流的同一纪元在日志中只能有一条纪元起点。"
+    },
+    "type:Entry": {
+      "version": "sha256:9a3c43d57ab9a176",
+      "title": "日志内容",
+      "summary": "一条日志记录的内容，必为纪元起点、正向观察或撤回记录之一。",
+      "description": "每个位点恰好对应一种日志内容，不会同时是两种。"
+    },
+    "type:Lineage": {
+      "version": "sha256:61182b082fee5459",
+      "title": "观察日志",
+      "summary": "从观察位点到日志记录的映射，保存纪元起点、正向观察与撤回记录的全部历史。",
+      "description": "撤回记录只能指向正向观察，且每个正向观察至多被撤回一次；每条正向观察所属的纪元都必须已有对应的纪元起点；同一观察流的同一纪元只能有一条纪元起点。（REQ-1、REQ-3）"
+    },
+    "type:LogRecord": {
+      "version": "sha256:4bb2a2ab721cd9ec",
+      "title": "日志记录",
+      "summary": "一条日志内容加上它的保留状态，是观察日志的基本单位。",
+      "description": "裁剪只改变其中的保留状态，日志内容保持不变。"
+    },
+    "type:Minus": {
+      "version": "sha256:5f96e340b6354c8e",
+      "title": "撤回记录",
+      "summary": "指向一条正向观察的撤回，只保存被撤回的观察位点。",
+      "description": "撤回记录不单独记录观察流与纪元，本身也不计入净有效观察。裁剪时它须与被撤回的正向观察同时保留或同时裁剪。"
     },
     "type:PinId": {
       "version": "sha256:7e4f7bef15bbe218",
-      "title": "依据钉住标识",
-      "summary": "唯一标识一次对观测依据集合的裁剪保护锁定。",
-      "description": "代表审批单据或业务流程在观察日志上申请的一次依据锁定句柄，用于成组保护所依赖的观测位点并在流程结束后按标识解除。"
+      "title": "钉住标识",
+      "summary": "唯一标识一次钉住依据，解除钉住时凭它找到对应登记。",
+      "description": "钉住时该标识必须当前未被登记；解除钉住之后，同一标识可以再次用于新的钉住。"
+    },
+    "type:Plus": {
+      "version": "sha256:f763d1b02b5b6774",
+      "title": "正向观察",
+      "summary": "某观察流在某一纪元内的一次观察，记录该流与纪元号。",
+      "description": "只有正向观察能成为净有效观察，也只有它能被撤回记录指向。它所属的纪元必须已有对应的纪元起点。"
     },
     "type:PosId": {
       "version": "sha256:e21f418f8fdab173",
-      "title": "观测位点标识",
-      "summary": "唯一标识观察日志中的一条具体记录位点。",
-      "description": "用于全局唯一标识观察日志中的纪元起始锚点、正向观测增量或负向撤回记录，供游标推进、撤回指向、依据钉住与裁剪操作引用。"
+      "title": "观察位点标识",
+      "summary": "唯一标识观察日志中的一个位点。",
+      "description": "同一标识只能登记一次，日志不删除记录，因此标识不会被复用。撤回记录、钉住依据与裁剪操作都通过它指向具体的日志记录。"
+    },
+    "type:Retention": {
+      "version": "sha256:755dee7286563ce4",
+      "title": "保留状态",
+      "summary": "一条日志记录当前是仍保留还是已裁剪，只有这两种。",
+      "description": "已裁剪的正向观察不再属于净有效观察；已裁剪的纪元起点仍计入其观察流开启过的纪元。裁剪不删除记录。",
+      "quotes": {
+        "Retained": "仍保留",
+        "Compacted": "已裁剪"
+      }
     }
   }
 }
