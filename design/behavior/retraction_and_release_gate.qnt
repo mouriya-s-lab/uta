@@ -743,13 +743,14 @@ module retraction_and_release_gate {
   }
   pure val maxSteps_witnessStaleApprovalRejectedAfterRevision = 45
 
-  // 批准后依据被负差分撤回导致关单不放行：REQ-1：批准后依据被 appendMinus 撤回，放行门以 <BasisLost> 关闭单据而非放行。
+  // 批准后依据被负差分撤回导致关单不放行：REQ-1：已批准并钉住依据的单据在准入前依据被 appendMinus 撤回，放行门以 <BasisLost> 关闭单据而非放行，其钉住凭据转入待解钉线（只有已批准单据能钉住依据）。
   val witnessRetractedBasisClosesApprovedTicket =
     gate.tickets.keys().exists(t =>
       closedFor(t, Gate::CloseReason_BasisLost) and
+      toUnpin.exists(u => u._1 == t) and
       retractionOf.keys().exists(m => retractionOf.get(m).in(basisIn(gate, t)))
     )
-  pure val maxSteps_witnessRetractedBasisClosesApprovedTicket = 40
+  pure val maxSteps_witnessRetractedBasisClosesApprovedTicket = 60
 
   // 上游瞬断返回 Unavailable 时暂挂单据不关单：REQ-2：已批准单据在查询在线能力时遭遇上游瞬断（<Unavailable>），进入重连暂挂线而不以 <Unsupported> 或其他原因关闭。
   val witnessTransientDisconnectDefersWithoutClosing =

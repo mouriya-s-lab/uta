@@ -27,7 +27,7 @@ definitions
 types
   TicketId = token;
   Ruling = <Approved> | <Rejected>;
-  -- 未经裁决或放行而关闭的原因：Withdrawn=提交方主动撤回，Expired=等待超时作废，Unsupported=上游在线不支持，BasisLost=观察依据失效
+  -- 未放行而关闭的原因，获批前后均可发生：Withdrawn=提交方主动撤回，Expired=等待超时作废，Unsupported=上游在线不支持，BasisLost=观察依据失效
   CloseReason = <Withdrawn> | <Expired> | <Unsupported> | <BasisLost>;
   -- 裁决回传判定：Recorded=版本匹配并已记账，VersionConflict=版本失配或未送审，TicketClosed=单据已终结拒收迟到裁决
   DecideVerdict = <Recorded> | <VersionConflict> | <TicketClosed>;

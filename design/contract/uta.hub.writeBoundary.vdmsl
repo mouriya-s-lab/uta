@@ -33,7 +33,7 @@ types
   LaneKey = token;
   AdmitVerdict = <Admitted> | <LaneBlocked>;
 
-  -- 越过写屏障后的收敛结局：Accepted/Rejected=回执结论，Found=核查确认已执行，Absent=核查确认未执行
+  -- 越过写屏障后的收敛结局：Accepted=回执确认已执行，Found=回报或核查确认已执行，Rejected=经回执、回报或核查得知被场所拒绝，Absent=核查确认未执行
   WriteOutcome = <Accepted> | <Rejected> | <Found> | <Absent>;
 
   -- 正常写：占用自己的泳道
