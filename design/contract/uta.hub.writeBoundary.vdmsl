@@ -1,4 +1,4 @@
--- 外部写边界契约模块：按泳道串行准入正常写与撤单头、在写屏障处校验信封规则与草稿合法性，并收敛写尝试终态；传输协议、超时重试与取证编排留给实现与 design/behavior 持有。
+-- @title: External Write Boundary
 -- REQ-1
 -- REQ-2
 module uta_hub_writeBoundary
@@ -33,31 +33,24 @@ types
   LaneKey = token;
   AdmitVerdict = <Admitted> | <LaneBlocked>;
 
-  -- 越过写屏障后的收敛结局：Accepted=回执确认已执行，Found=回报或核查确认已执行，Rejected=经回执、回报或核查得知被场所拒绝，Absent=核查确认未执行
   WriteOutcome = <Accepted> | <Rejected> | <Found> | <Absent>;
 
-  -- 正常写：占用自己的泳道
   Normal ::
     lane : LaneKey;
-  -- 撤单头：泳道就是被撤正常写的泳道，不另行记录
   CancelHead ::
     target : AttemptId;
   Role = Normal | CancelHead;
 
-  -- 占道等待期间得到终态
   Settled ::
     outcome : WriteOutcome;
-  -- 放弃等待、让出泳道之后才得到终态
   SettledLate ::
     outcome : WriteOutcome;
-  -- 写尝试处境：Admitted=已准入未落屏障，NotSent=未落屏障即失效，Waiting=已落屏障占道等待终态，Abandoned=已落屏障但放弃等待、仍可收到终态
   WriteStage = <Admitted> | <NotSent> | <Waiting> | <Abandoned> | Settled | SettledLate;
 
   Attempt ::
     role  : Role
     stage : WriteStage;
 
-  -- 全部写尝试：撤单头只指向已落屏障的正常写；同一泳道上若有两个尝试占道，其一必为指向另一个的撤单头
   -- REQ-1
   Attempts = map AttemptId to Attempt
   inv as ==
@@ -72,7 +65,6 @@ types
          cancels(as(a), b) or cancels(as(b), a));
 
 functions
-  -- 正常写而非撤单头
   isNormal : Attempt -> bool
   isNormal(at) ==
     cases at.role:
@@ -80,7 +72,6 @@ functions
       others       -> false
     end;
 
-  -- 指向指定目标的撤单头
   cancels : Attempt * AttemptId -> bool
   cancels(at, target) ==
     cases at.role:
@@ -88,17 +79,14 @@ functions
       others           -> false
     end;
 
-  -- 已落写屏障
   hasBarrier : Attempt -> bool
   hasBarrier(at) ==
     at.stage not in set {<Admitted>, <NotSent>};
 
-  -- 占道：尚未得到终态且未被放弃等待
   occupies : Attempt -> bool
   occupies(at) ==
     at.stage in set {<Admitted>, <Waiting>};
 
-  -- 正常写取自身泳道，撤单头取目标的泳道；目标不是正常写时无泳道
   laneIn : (map AttemptId to Attempt) * AttemptId -> [LaneKey]
   laneIn(as, a) ==
     cases as(a).role:
@@ -115,19 +103,16 @@ functions
         others           -> true
       end;
 
-  -- 写尝试所在泳道
   -- REQ-1
   laneOf : Attempts * AttemptId -> LaneKey
   laneOf(as, a) == laneIn(as, a)
   pre a in set dom as;
 
-  -- 泳道空闲：该泳道上没有占道的正常写或撤单头
   -- REQ-1
   laneClear : Attempts * LaneKey -> bool
   laneClear(as, ln) ==
     forall a in set dom as & laneOf(as, a) = ln => not occupies(as(a));
 
-  -- 可撤：目标是占道等待终态的正常写，且没有占道的撤单头指向它
   -- REQ-1
   canCancel : Attempts * AttemptId -> bool
   canCancel(as, target) ==

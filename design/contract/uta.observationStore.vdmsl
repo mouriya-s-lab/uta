@@ -1,4 +1,4 @@
--- 观察日志存储契约模块：按可撤回增量纯值代数维护只读观察流的纪元锚点、正负差分血缘、依据钉住与双向闭合裁剪；端口间先后由 design/behavior 持有。
+-- @title: Observation Store
 -- REQ-1
 -- REQ-3
 module uta_observationStore
@@ -31,27 +31,20 @@ types
   PosId = token;
   PinId = token;
 
-  -- 纪元锚点：声明某观察流进入新纪元，自身不是观察
   Anchor ::
     stream : uta_hub_integrationRegistry`StreamKey
     epoch  : nat;
-  -- 正向观察增量
   Plus ::
     stream : uta_hub_integrationRegistry`StreamKey
     epoch  : nat;
-  -- 撤回：流与纪元就是被撤回位点的流与纪元，不另行记录
   Minus ::
     target : PosId;
-  -- 日志条目：一个位点恰为锚点、正向观察或撤回之一
   Entry = Anchor | Plus | Minus;
-  -- 保留期处境：Retained=仍在保留期内，Compacted=已裁剪，位点与条目留作撤回与越界判定
   Retention = <Retained> | <Compacted>;
-  -- 日志记录：一个位点的条目与它的保留期处境
   LogRecord ::
     entry     : Entry
     retention : Retention;
 
-  -- 观察日志：位点到日志记录；撤回关系须合法，每条正向观察所属纪元须已开启，同一流同一纪元只开启一次
   -- REQ-1
   -- REQ-3
   Lineage = map PosId to LogRecord
@@ -65,7 +58,6 @@ types
        end);
 
 functions
-  -- 撤回关系：撤回位点到被撤回的正向位点
   -- REQ-1
   retractions : map PosId to LogRecord -> map PosId to PosId
   retractions(lg) ==
@@ -74,18 +66,15 @@ functions
               others        -> {|->}
             end | p in set dom lg };
 
-  -- 全部正向观察位点，不论是否已撤回或已裁剪
   plusPositions : map PosId to LogRecord -> set of PosId
   plusPositions(lg) ==
     { p | p in set dom lg & cases lg(p).entry: mk_Plus(-, -) -> true, others -> false end };
 
-  -- 全部已裁剪位点
   -- REQ-1
   compactedPositions : map PosId to LogRecord -> set of PosId
   compactedPositions(lg) ==
     { p | p in set dom lg & lg(p).retention = <Compacted> };
 
-  -- 单个条目在指定流上开启的纪元；只有锚点开启纪元
   epochsIn : Entry * uta_hub_integrationRegistry`StreamKey -> set of nat
   epochsIn(e, sk) ==
     cases e:
@@ -93,13 +82,11 @@ functions
       others             -> {}
     end;
 
-  -- 指定流已开启过的全部纪元，其中最大者为当前纪元
   -- REQ-3
   streamEpochs : Lineage * uta_hub_integrationRegistry`StreamKey -> set of nat
   streamEpochs(lg, sk) ==
     dunion { epochsIn(lg(p).entry, sk) | p in set dom lg };
 
-  -- 条目是否为其所属流当前纪元的正向观察
   isCurrentPlus : Lineage * Entry -> bool
   isCurrentPlus(lg, e) ==
     cases e:
@@ -107,17 +94,15 @@ functions
       others           -> false
     end;
 
-  -- 净有效观察：各流当前纪元中未被撤回且未被裁剪的正向位点
   -- REQ-1
   -- REQ-3
   activeObservations : Lineage -> set of PosId
   activeObservations(lg) ==
     netActive({ p | p in set dom lg & isCurrentPlus(lg, lg(p).entry) }, retractions(lg), compactedPositions(lg));
 
--- 可撤回观察日志及依据钉住映射；净有效观察与已裁剪位点均由日志算出，不另行记录。
 state Journal of
-  log  : Lineage                    -- 位点到日志记录
-  pins : map PinId to set1 of PosId -- 钉住凭据到受保护依据
+  log  : Lineage
+  pins : map PinId to set1 of PosId
 inv mk_Journal(lg, ps) ==
   dunion rng ps subset plusPositions(lg) and
   compactionClosed(retractions(lg), {}, compactedPositions(lg), dunion rng ps)

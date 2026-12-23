@@ -1,7 +1,6 @@
-// 标题：观察投递缺口、负差分隔离与宿主崩溃重投
-// 担心：在可撤回观察日志按顺序追加并随时产生负差分 <Minus> 撤回与前缀保留期裁剪触发 DeliveryGap、且隔离程序宿主随时崩溃重启并留下跨进程在途产出的交错环境下，负差分撤回逆转已入网效应或伪造新效应，或未确认缺口与跳过位点被旧代在途产出越界推进检查点与入网效应，或宿主崩溃重投同一逻辑检查点在效应网关产生重复效应请求（REQ-1、REQ-3、REQ-5）。
-// 盒子：上游观察源 upstream、中枢引擎 hub、隔离程序宿主 programHost（按 hostEpoch 崩溃重启）、宿主崩溃环境 crashEnv，以及契约模块 uta_observationStore、uta_hub_subscriptionDispatcher、uta_hub_programRuntime、uta_hub_effectGateway。
-// 步骤顺接：上游开启观察纪元并按流序追加正向观察、追加负差分撤回或按前缀裁剪未钉住位点 → 中枢完成程序装载、流订阅与异步效应注册后按单调游标分发观察（遇裁剪触发 DeliveryGap 阻断并清退未入网待提交项，经 ackGap 向前跳过已裁剪前缀恢复于活跃正向观察） → 隔离宿主消费 obsToHost 产出跨进程在途线 inflightToHub → 中枢按活跃游标门禁经 emitEffect（toGateway）、submitRequest（支持 Accepted、Duplicate 去重与未注册 Unhandled 滞留待重投）与 advanceCheckpoint 收束，过期在途产出由边界丢弃；每个 var 是一条带延迟的线，先后只来自线上的值。
+// @title: Delivery Gap, Retraction and Host Replay
+// @hazard: A retraction reverses or forges a committed effect (REQ-1), stale output advances a checkpoint across an unacknowledged delivery gap (REQ-3), or a host crash duplicates an effect request (REQ-5).
+// @contracts: uta_observationStore, uta_hub_subscriptionDispatcher, uta_hub_programRuntime, uta_hub_effectGateway
 module observation_gap_and_retraction {
   import contract.* from "../.gen/contract"
   import Vdm.* from "../.gen/contract"
@@ -48,7 +47,6 @@ module observation_gap_and_retraction {
     "req_1" -> "p1", "req_2" -> "p2", "req_3" -> "p3"
   )
 
-  // 最小合法观察驱动写意图程序（静态五折校验归理论与契约，本模块仅取合法代表）
   pure val PROG_EXPR: Comb::CombExpr = Map(
     0 -> Comb::CombNode_FieldReadNode({ inSlot: 0, fieldId: 1, expectedCol: Seg::ColType_F64 }),
     1 -> Comb::CombNode_CompareNode({ left: 0, right: 0 }),
@@ -86,7 +84,7 @@ module observation_gap_and_retraction {
       | _ => false
     }
 
-  // ---------- 行为节点线上载荷类型 ----------
+  // ---------- payload types ----------
   type ObsDelivery = {
     pos: Obs::PosId,
     entry: Obs::Entry,
@@ -107,23 +105,20 @@ module observation_gap_and_retraction {
   pure val DUMMY_OUT: HostOutput = { cp: "", req: Nil, epoch: -1 }
   pure val DUMMY_EMIT: VerifiedEmit = { cp: "", req: "" }
 
-  // 契约模块的反馈线
-  var obs: Obs::Journal // 可撤回观察日志存储
-  var subDisp: SubDisp::Dispatch // 事件订阅调度
-  var effGw: EffGw::Effects // 效应请求路由
-  var progRt: ProgRt::Programs // 盯盘程序协调
+  var obs: Obs::Journal
+  var subDisp: SubDisp::Dispatch
+  var effGw: EffGw::Effects
+  var progRt: ProgRt::Programs
 
-  // 宿主运行代次与进程内瞬态输入线（崩溃时清空）
-  var hostEpoch: int // 程序宿主运行代次
-  var obsToHost: Set[ObsDelivery] // 投递至宿主的观察事件线
+  var hostEpoch: int
+  var obsToHost: Set[ObsDelivery]
 
-  // 跨进程在途线与中枢持久协调线（跨宿主崩溃保留）
-  var inflightToHub: Set[HostOutput] // 宿主发往中枢的在途产出线
-  var toGateway: Set[VerifiedEmit] // 已过 emitEffect 校验待入网关的请求线
-  var toCheckpoint: Set[ProgRt::Checkpoint] // 已过网关受理待落检查点的提交线
+  var inflightToHub: Set[HostOutput]
+  var toGateway: Set[VerifiedEmit]
+  var toCheckpoint: Set[ProgRt::Checkpoint]
   var lastCall: Call
 
-  // ---------- 契约模块的反馈线按 VDM post 前进 ----------
+  // ---------- contract state updates ----------
   pure def retained(e: Obs::Entry): Obs::LogRecord = { entry: e, retention: Obs::Retention_Retained }
   pure def withCompacted(lg: Obs::PosId -> Obs::LogRecord, targets: Set[Obs::PosId]): Obs::PosId -> Obs::LogRecord =
     lg.keys().mapBy(p => if (p.in(targets)) { ...lg.get(p), retention: Obs::Retention_Compacted } else lg.get(p))
@@ -193,7 +188,6 @@ module observation_gap_and_retraction {
     | _ => s
   }
 
-  // 净有效观察、已裁剪位点与撤回关系均由日志算出，直调契约导出函数
   def activePos: Set[Obs::PosId] = Obs::activeObservations(obs.log)
   def compactedPos: Set[Obs::PosId] = Obs::compactedPositions(obs.log)
   def retractionOf: Obs::PosId -> Obs::PosId = Obs::retractions(obs.log)
@@ -227,9 +221,8 @@ module observation_gap_and_retraction {
     lastCall' = NoCall,
   }
 
-  // ---------- 上游按流序写入与前缀裁剪 ----------
+  // ---------- upstream: ordered append and prefix compaction ----------
   // REQ-3
-  // 开启观察流纪元：为行情流登记首纪元起点位置。
   action upstreamOpenEpoch: bool = all {
     not(GAP_POS.in(obs.log.keys())),
     wiresUnchanged,
@@ -237,7 +230,6 @@ module observation_gap_and_retraction {
   }
 
   // REQ-3
-  // 按流序追加正向观察增量：严格按 p1 -> p2 -> p3 顺序向当前纪元追加 <Plus> 位点。
   action upstreamAppendPlus(pos: Obs::PosId): bool = all {
     pos.in(PLUS_POS),
     not(pos.in(obs.log.keys())),
@@ -248,7 +240,6 @@ module observation_gap_and_retraction {
   }
 
   // REQ-1
-  // 追加负差分撤回观察：对当前净有效正向位点追加 <Minus> 予以抵消。
   action upstreamAppendMinus(oldPos: Obs::PosId): bool = all {
     oldPos.in(PLUS_POS),
     oldPos.in(activePos),
@@ -262,7 +253,6 @@ module observation_gap_and_retraction {
 
   // REQ-1
   // REQ-3
-  // 按日志前缀闭合裁剪未钉住观察：严格按最早前缀（先 p1 再 p2，保留末端 p3）直调 Delta::compactionClosed 成对闭合裁剪。
   action upstreamCompactObs(pos: Obs::PosId): bool = all {
     pos.in(Set("p1", "p2")),
     pos.in(obs.log.keys()),
@@ -279,8 +269,7 @@ module observation_gap_and_retraction {
     }
   }
 
-  // ---------- 中枢初始化、单调订阅分发与缺口恢复 ----------
-  // 装载合法代表程序：建立运行期程序上下文。
+  // ---------- hub: setup, dispatch and gap recovery ----------
   action hubLoadProgram: bool = all {
     not(PROG.in(progRt.programs.keys())),
     val verdict = Comb::runFiveFolds(PROG_SPEC.expr, PROG_SPEC.root, PROG_SPEC.env)
@@ -290,14 +279,12 @@ module observation_gap_and_retraction {
     }
   }
 
-  // 注册效应处理器：按任意顺序向效应网关登记 WriteIntent 处理器（允许晚于流订阅注册）。
   action hubRegisterKind: bool = all {
     not(EK.in(effGw.registered)),
     wiresUnchanged,
     commit(uta_hub_effectGateway(EffGw::registerKind({ ek: EK }))),
   }
 
-  // 建立流订阅：在程序已装载且目标流位于程序允许流集合内时登记持久流订阅。
   action hubSubscribe: bool = all {
     PROG.in(progRt.programs.keys()),
     STREAM.in(progRt.programs.get(PROG).streams),
@@ -307,7 +294,6 @@ module observation_gap_and_retraction {
   }
 
   // REQ-3
-  // 按单调游标分发观察或缺口信号：推进下一流序正向位点（已裁剪则触发 DeliveryGap 阻断），或为当前已提交正向位点投递同序负差分撤回。
   action hubDispatchObs(pos: Obs::PosId): bool = all {
     SUB.in(subDisp.subStream.keys()),
     not(SUB.in(subDisp.blockedByGap)),
@@ -347,7 +333,6 @@ module observation_gap_and_retraction {
   }
 
   // REQ-3
-  // 确认缺口并向前恢复消费：跳过已裁剪前缀，在严格位于当前游标与已裁剪前缀之后的净有效活跃正向位点恢复消费。
   action hubAckGap(resumePos: Obs::PosId): bool = all {
     SUB.in(subDisp.blockedByGap),
     resumePos.in(PLUS_POS),
@@ -363,7 +348,6 @@ module observation_gap_and_retraction {
   }
 
   // REQ-3
-  // 重投未落盘游标并核验缺口门禁：当前游标检查点尚未提交且未被阻断时，经 deliverOrGap 核验保留期；已裁剪则触发 DeliveryGap 阻断并清退未入网待提交项，未裁剪则幂等重投宿主（覆盖崩溃恢复与超时重投）。
   action hubRedeliverObs: bool = all {
     SUB.in(subDisp.cursor.keys()),
     not(SUB.in(subDisp.blockedByGap)),
@@ -383,9 +367,8 @@ module observation_gap_and_retraction {
     }
   }
 
-  // ---------- 隔离程序宿主求值与中枢收束 ----------
+  // ---------- program host evaluation and hub commit ----------
   // REQ-1
-  // 宿主消费观察事件：正向观察确定性产出带当前运行代次的写意图请求，负差分 <Minus> 仅更新检查点而不逆转或伪造效应。
   action hostConsumeObs(d: ObsDelivery): bool = all {
     d.in(obsToHost),
     val outMsg: HostOutput = {
@@ -408,7 +391,6 @@ module observation_gap_and_retraction {
 
   // REQ-1
   // REQ-3
-  // 校验效应权限、当前宿主代次与活跃游标门禁：仅当产出源自当前代宿主、位点未落盘且仍匹配未阻断当前游标时，经 emitEffect 鉴权移入待入网线。
   action hubVerifyEmit(m: HostOutput): bool = all {
     m.in(inflightToHub),
     m.req != Nil,
@@ -430,7 +412,6 @@ module observation_gap_and_retraction {
 
   // REQ-1
   // REQ-5
-  // 提交效应请求至网关：新请求获 Accepted 入网并挂起检查点，崩溃重投命中 Duplicate 幂等去重出队，处理器尚未注册时返回 Unhandled 留待 toGateway 上于注册后重投。
   action hubSubmitEffect(v: VerifiedEmit): bool = all {
     v.in(toGateway),
     val verdict =
@@ -448,7 +429,6 @@ module observation_gap_and_retraction {
   }
 
   // REQ-1
-  // 提交效应关联检查点：网关受理或去重后将检查点持久写入该程序的已推进检查点。
   action hubCommitCheckpoint(cp: ProgRt::Checkpoint): bool = all {
     cp.in(toCheckpoint),
     not(cp.in(progRt.programs.get(PROG).checkpoints)),
@@ -459,7 +439,6 @@ module observation_gap_and_retraction {
   }
 
   // REQ-1
-  // 提交无效应静默检查点：当前代宿主的已投递负差分观察仍匹配未阻断当前游标时直接推进检查点而不触碰效应网关（与正向已投递产出遇异步裁剪保持一致收敛，无卡死）。
   action hubCommitSilent(m: HostOutput): bool = all {
     m.in(inflightToHub),
     m.req == Nil,
@@ -473,7 +452,6 @@ module observation_gap_and_retraction {
   }
 
   // REQ-3
-  // 丢弃旧代、跨缺口或已落点过时在途产出：产出源自已退出旧代宿主、位点因缺口阻断或游标前移失效、或检查点已落盘时由中枢边界丢弃。
   action hubDropObsoleteOutput(m: HostOutput): bool = all {
     m.in(inflightToHub),
     m.epoch < hostEpoch or
@@ -485,8 +463,7 @@ module observation_gap_and_retraction {
     commit(NoCall),
   }
 
-  // ---------- 宿主崩溃环境 ----------
-  // 程序宿主崩溃重启：递增 hostEpoch 并清空宿主进程内观察输入线，保留中枢与跨进程在途线。
+  // ---------- host crash ----------
   action crashHost = all {
     hostEpoch' = hostEpoch + 1,
     obsToHost' = Set(),
@@ -496,22 +473,18 @@ module observation_gap_and_retraction {
     commit(NoCall),
   }
 
-  // ---------- 参与者 ----------
-  // 上游观察源
+  // ---------- participants ----------
   pure val participant_upstream = Set(
     "upstreamOpenEpoch", "upstreamAppendPlus", "upstreamAppendMinus", "upstreamCompactObs"
   )
-  // 中枢引擎
   pure val participant_hub = Set(
     "hubLoadProgram", "hubRegisterKind", "hubSubscribe",
     "hubDispatchObs", "hubAckGap", "hubRedeliverObs",
     "hubVerifyEmit", "hubSubmitEffect", "hubCommitCheckpoint",
     "hubCommitSilent", "hubDropObsoleteOutput"
   )
-  // 盯盘程序宿主
   pure val participant_programHost = Set("hostConsumeObs")
-  val run_programHost = hostEpoch
-  // 崩溃环境
+  val epoch_programHost = hostEpoch
   pure val participant_crashEnv = Set("crashHost")
 
   action step = {
@@ -557,9 +530,8 @@ module observation_gap_and_retraction {
     }
   }
 
-  // ---------- 性质：写在可观察线上 ----------
+  // ---------- safety ----------
   // REQ-1
-  // 负差分撤回绝不逆转或伪造入网效应：凡已提交检查点的正向观察其对应效应必仍不可逆保留于 effGw.reqs（即使源头观察事后被 <Minus> 撤回），且一切在途效应产出、待入网与已入网请求的观察位点必为 <Plus>。
   val minusDeltaNeverReversesEffects =
     (PROG.in(progRt.programs.keys()) implies
       PLUS_POS.forall(p =>
@@ -572,7 +544,6 @@ module observation_gap_and_retraction {
     effGw.reqs.forall(r => isPlusIn(obs, REQ_TO_POS.get(r)))
 
   // REQ-3
-  // 未确认缺口、空游标与跨契约裁剪边界严格阻断越界推进：空游标期零投递零落点零入网；有游标期宿主输入线观察位点不越过当前游标流序、待入网线未入网新观察效应须匹配未阻断当前游标、一切检查点与已入网效应不越过当前游标流序；跨契约核验 deliverOrGap 实传 compactedPos、ackGap 仅落于已裁剪前缀之后的净有效未裁剪正向观察，且新受理效应与静默负差分落盘必匹配未阻断当前游标（已投递至当前未阻断游标的在途产出遇异步裁剪保持一致收敛）。
   val noAdvanceAcrossDeliveryGap =
     obsToHost.forall(d => POS_ORD.get(d.pos) <= curCursorOrd(subDisp)) and
     toGateway.forall(v =>
@@ -620,7 +591,6 @@ module observation_gap_and_retraction {
 
   // REQ-1
   // REQ-5
-  // 入网效应均已注册且不丢不提前落点：凡已入网请求必已注册效应标签且检查点已提交或位于待落点线，且待落点线仅含已入网请求（未注册 Unhandled 绝不提前挂起落点）。
   val idempotentReplayAndCommitOrder =
     effGw.reqs.forall(r =>
       EK.in(effGw.registered) and
@@ -635,10 +605,9 @@ module observation_gap_and_retraction {
     noAdvanceAcrossDeliveryGap and
     idempotentReplayAndCommitOrder
 
-  // ---------- 覆盖目标 ----------
+  // ---------- witnesses ----------
   // REQ-1
   // REQ-5
-  // 宿主崩溃重启后重投命中幂等去重：宿主经历崩溃重启后，在检查点落盘前重投同一观察位点请求并在效应网关命中 SubmitVerdict_Duplicate 去重。
   val witnessCrashAndIdempotentReplay =
     hostEpoch > 0 and
     PROG.in(progRt.programs.keys()) and
@@ -653,7 +622,6 @@ module observation_gap_and_retraction {
   pure val maxSteps_witnessCrashAndIdempotentReplay = 40
 
   // REQ-3
-  // 日志前缀裁剪触发缺口阻断并向前恢复：未被负差分抵消的较早前缀位点被裁剪触发 DeliveryGap 阻断后，经 ackGap 严格向前跳过已裁剪前缀并在后续活跃正向位点恢复消费与落盘。
   val witnessDeliveryGapBlocksAndRecovers =
     SUB.in(subDisp.cursor.keys()) and
     not(SUB.in(subDisp.blockedByGap)) and
@@ -668,7 +636,6 @@ module observation_gap_and_retraction {
   pure val maxSteps_witnessDeliveryGapBlocksAndRecovers = 40
 
   // REQ-3
-  // 旧代崩溃遗留在途产出跨越缺口恢复：旧代宿主产出在途消息后发生崩溃（m.epoch < hostEpoch），其未落盘游标遭裁剪触发缺口并经 ackGap 向前跳过恢复后，旧代过时在途产出仍滞留跨进程信道等待边界丢弃且无法推进检查点或入网。
   val witnessLateOutputAcrossGapRecovery =
     SUB.in(subDisp.cursor.keys()) and
     not(SUB.in(subDisp.blockedByGap)) and
@@ -683,7 +650,6 @@ module observation_gap_and_retraction {
 
   // REQ-1
   // REQ-5
-  // 处理器未注册时返回 Unhandled 滞留待入网线且绝不提前挂起落点：效应处理器未注册时 submitRequest 返回 Unhandled，请求不进入 effGw.reqs 也不进入 toCheckpoint，留待 toGateway 等待注册后重投。
   val witnessUnhandledEffectDeferredOnToGateway =
     match lastCall {
       | uta_hub_effectGateway(op) => match op {
@@ -703,7 +669,6 @@ module observation_gap_and_retraction {
   pure val maxSteps_witnessUnhandledEffectDeferredOnToGateway = 35
 
   // REQ-1
-  // 负差分撤回经宿主静默消费落盘且不逆转已入网效应：正向观察驱动效应入网并提交检查点后，源头观察被 appendMinus 撤回并经宿主静默落盘，原效应仍保留于 effGw.reqs。
   val witnessMinusDeltaDoesNotUndoEffect =
     PROG.in(progRt.programs.keys()) and
     effGw.reqs.exists(r =>

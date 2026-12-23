@@ -1,4 +1,4 @@
--- 执行断点与放行门契约模块：仅提供写意图进入外部写边界前的执行断点（版本修订、观察依据与信封草稿绑定、接收外部系统裁决并锁死放行草稿一致），不实现外部审批系统本身；端口间先后由 design/behavior 持有。
+-- @title: Approval Gate
 -- REQ-1
 -- REQ-2
 module uta_hub_approvalGate
@@ -27,32 +27,24 @@ definitions
 types
   TicketId = token;
   Ruling = <Approved> | <Rejected>;
-  -- 未放行而关闭的原因，获批前后均可发生：Withdrawn=提交方主动撤回，Expired=等待超时作废，Unsupported=上游在线不支持，BasisLost=观察依据失效
   CloseReason = <Withdrawn> | <Expired> | <Unsupported> | <BasisLost>;
-  -- 裁决回传判定：Recorded=版本匹配并已记账，VersionConflict=当前版本不在等待裁决（版本失配、未送审或已获批），TicketClosed=单据已终结拒收迟到裁决
   DecideVerdict = <Recorded> | <VersionConflict> | <TicketClosed>;
 
-  -- 当前版本的处境：Drafting=未送审，Submitted=待裁决，Approved=获批待放行
   OpenStage = <Drafting> | <Submitted> | <Approved>;
-  -- 未终结单据：送审、获批都针对当前版本，版本不在处境里重复记录
   OpenTicket ::
-    ver   : nat1                                -- 当前修订版本
-    basis : set1 of uta_observationStore`PosId  -- 当前版本依据的观察位点
-    draft : EnvelopeDraft                       -- 当前版本的信封草稿
-    stage : OpenStage;                          -- 当前版本的处境
-  -- 已放行单据：承接放行的写尝试与放行所据的观察位点
+    ver   : nat1
+    basis : set1 of uta_observationStore`PosId
+    draft : EnvelopeDraft
+    stage : OpenStage;
   ReleasedTicket ::
     attempt : uta_hub_writeBoundary`AttemptId
     basis   : set1 of uta_observationStore`PosId;
-  -- 未放行而关闭的单据：关闭原因与关闭时所据的观察位点
   ClosedTicket ::
     reason : CloseReason
     basis  : set1 of uta_observationStore`PosId;
-  -- 单据：Declined=外部裁决拒绝
   Ticket = OpenTicket | ReleasedTicket | ClosedTicket | <Declined>;
 
 functions
-  -- 单据仍可推进：未放行、未被拒且未关闭
   isOpen : Ticket -> bool
   isOpen(tk) ==
     cases tk:
@@ -60,7 +52,6 @@ functions
       others                    -> false
     end;
 
-  -- 单据未终结且当前版本处于指定处境之一
   openIn : Ticket * (set of OpenStage) -> bool
   openIn(tk, stages) ==
     cases tk:
@@ -68,7 +59,6 @@ functions
       others                      -> false
     end;
 
-  -- 承接了放行的写尝试
   releasedAttempts : Ticket -> set of uta_hub_writeBoundary`AttemptId
   releasedAttempts(tk) ==
     cases tk:
@@ -76,7 +66,6 @@ functions
       others                    -> {}
     end;
 
--- 执行断点单据；一个写尝试至多承接一张单据的放行。
 state Tickets of
   tickets : map TicketId to Ticket
 inv mk_Tickets(tks) ==

@@ -1,4 +1,4 @@
--- HPC 指标引擎契约模块：按只读列式段规格登记结构化布局指纹与环形窗口、从 1 起步连续推进段序号、门禁段借用并装载纯观察指标图；CompileEnv 由中枢按注册表组装，端口间先后由 design/behavior 持有。
+-- @title: HPC Indicator Engine
 -- REQ-1
 -- REQ-3
 module uta_hpcEngine
@@ -38,13 +38,11 @@ types
     expr : CombExpr
     root : nat
     env  : CompileEnv;
-  -- 零拷贝列式段池
   Pool ::
-    layout    : LayoutFingerprint -- 握手布局指纹
-    ringSlots : nat1              -- 环形保留槽数量
-    published : nat;              -- 已发布段数，亦即最新段序号
+    layout    : LayoutFingerprint
+    ringSlots : nat1
+    published : nat;
 
--- 已注册的零拷贝列式段池与已装载的纯观察指标集合。
 state Engine of
   pools      : map uta_hub_integrationRegistry`StreamKey to Pool
   indicators : set of IndicatorId

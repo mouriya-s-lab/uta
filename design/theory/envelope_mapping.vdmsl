@@ -1,5 +1,4 @@
--- 信封映射与打标代数：定义独立商品与嵌入式衍生品信封规则、失败封闭校验、标签投影与代数定律。
--- 精度停在版本一致、锚点与衍生品特殊字段完整性及源标签与注入标签并集；不展开单持有者身份与具体提供商载荷结构。
+-- @title: Envelope Mapping and Tag Projection
 -- REQ-2
 module envelope_mapping
 exports
@@ -18,28 +17,23 @@ exports
 definitions
 
 types
-  -- 合约形态：StandaloneInstrument=标准独立商品，EmbeddedDerivative=经特殊字段表达的嵌入式衍生品
   ContractMode = <StandaloneInstrument> | <EmbeddedDerivative>;
 
-  -- 规则字段的角色：Anchor=任何形态必填的锚点字段，Derivative=嵌入式衍生品必填的特殊字段
   FieldRole = <Anchor> | <Derivative>;
 
-  -- 信封映射规则：每个字段号只承担一种角色，且至少有一个锚点字段
   -- REQ-2
   EnvelopeRule ::
-    schemaVer    : nat1                  -- 规则期望的信封模式版本
-    fields       : map nat to FieldRole  -- 字段号承担的角色
-    injectedTags : set of nat            -- 规则注入的元数据标签集合
+    schemaVer    : nat1
+    fields       : map nat to FieldRole
+    injectedTags : set of nat
   inv r == <Anchor> in set rng r.fields;
 
-  -- 待校验信封草稿：携带上游来源版本、合约形态、已存在字段与来源标签
   EnvelopeDraft ::
-    schemaVer     : nat1          -- 草稿声明的模式版本
-    mode          : ContractMode  -- 合约形态
-    presentFields : set of nat    -- 草稿实际携带的字段号集合
-    sourceTags    : set of nat;   -- 上游自带的标签号集合
+    schemaVer     : nat1
+    mode          : ContractMode
+    presentFields : set of nat
+    sourceTags    : set of nat;
 
-  -- 信封校验判定：EnvelopeValid=校验通过，VersionMismatch=版本失配，MissingAnchorField=缺少锚点字段，MissingDerivativeRule=缺少衍生品规则，MissingDerivativeField=缺少衍生品特殊字段
   MappingCheck = <EnvelopeValid>
                | <VersionMismatch>
                | <MissingAnchorField>
@@ -47,12 +41,10 @@ types
                | <MissingDerivativeField>;
 
 functions
-  -- 规则中承担指定角色的字段号
   fieldsAs : EnvelopeRule * FieldRole -> set of nat
   fieldsAs(rule, role) ==
     { f | f in set dom rule.fields & rule.fields(f) = role };
 
-  -- 按版本失配 -> 缺锚点字段 -> 缺衍生品规则 -> 缺衍生品特殊字段 -> 校验通过依次失败封闭判定
   -- REQ-2
   validateEnvelope : EnvelopeRule * EnvelopeDraft +> MappingCheck
   validateEnvelope(rule, draft) ==
@@ -67,14 +59,12 @@ functions
     else
       <EnvelopeValid>;
 
-  -- 在信封校验通过前提下，将来源标签与规则注入标签合并投影
   -- REQ-2
   projectTags : EnvelopeRule * EnvelopeDraft -> set of nat
   projectTags(rule, draft) ==
     draft.sourceTags union rule.injectedTags
   pre validateEnvelope(rule, draft) = <EnvelopeValid>;
 
-  -- 版本不等时无论合约形态与字段覆盖如何恒返回版本失配
   -- REQ-2
   law_versionMismatchFailsClosed : nat1 * nat1 * nat +> bool
   law_versionMismatchFailsClosed(v1, v2, anchor) ==
@@ -87,7 +77,6 @@ functions
   pre v1 <> v2
   post RESULT;
 
-  -- 同一规则下，独立商品仅需锚点字段即通过，嵌入式衍生品缺少特殊字段必被拒且补齐后通过
   -- REQ-2
   law_embeddedDerivativeDemandsSpecialFields : nat1 * nat * nat +> bool
   law_embeddedDerivativeDemandsSpecialFields(ver, anchor, optField) ==
@@ -102,7 +91,6 @@ functions
   pre anchor <> optField
   post RESULT;
 
-  -- 标签投影闭包同时保留来源标签与规则注入标签
   -- REQ-2
   law_projectTagsPreservesSourceAndInjected : nat * nat * nat +> bool
   law_projectTagsPreservesSourceAndInjected(anchor, tSrc, tInj) ==

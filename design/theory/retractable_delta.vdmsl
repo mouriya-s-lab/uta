@@ -1,5 +1,4 @@
--- 可撤回观测增量纯值代数：撤回关系合法性、净有效观测集合、裁剪闭合与依据健全性。
--- 精度停在位点集合与撤回关系上的抵消/裁剪规律；日志条目、流与纪元、钉住由契约模块持有。
+-- @title: Retractable Observation Deltas
 -- REQ-1
 -- REQ-3
 module retractable_delta
@@ -18,7 +17,6 @@ exports
 definitions
 
 functions
-  -- 撤回关系合法性：撤回只指向已登记的正向位点（禁双负复活），同一正向位点至多撤回一次。
   -- REQ-1
   -- REQ-3
   validRetractions : (set of token) * (map token to token) -> bool
@@ -27,14 +25,12 @@ functions
     dom targetOf inter plus = {} and
     (forall m1, m2 in set dom targetOf & targetOf(m1) = targetOf(m2) => m1 = m2);
 
-  -- 净有效观测集合：当前纪元的正向位点中未被撤回且未被裁剪者。
   -- REQ-1
   -- REQ-3
   netActive : (set of token) * (map token to token) * (set of token) -> set of token
   netActive(currentPlus, targetOf, compacted) ==
     currentPlus \ (rng targetOf union compacted);
 
-  -- 裁剪闭合性：不裁剪被钉住位点，且撤回对在裁剪集合中双向同进同出（既不单裁正向位点留悬空撤回，也不单裁撤回复活已撤回观测）。
   -- REQ-1
   compactionClosed : (map token to token) * (set of token) * (set of token) * (set of token) -> bool
   compactionClosed(targetOf, compacted, targets, pinned) ==
@@ -43,14 +39,12 @@ functions
       forall m in set dom targetOf &
         (m in set afterCmp <=> targetOf(m) in set afterCmp);
 
-  -- 依据健全性：依赖基非空，且全部为净有效观测。
   -- REQ-1
   -- REQ-3
   basisSound : (set of token) * (set of token) -> bool
   basisSound(active, basis) ==
     basis <> {} and basis subset active;
 
-  -- 定律：撤回一条撤回记录、或对同一正向位点撤回两次，均不是合法撤回关系。
   -- REQ-1
   law_doubleMinusRejected : nat * nat * nat +> bool
   law_doubleMinusRejected(p, m1, m2) ==
@@ -63,7 +57,6 @@ functions
   pre p <> m1 and p <> m2 and m1 <> m2
   post RESULT;
 
-  -- 定律：撤回 p1 仅精确抵消 p1，保留同代另一正向位点 p2。
   -- REQ-1
   law_minusCancelsTargetOnly : nat * nat * nat +> bool
   law_minusCancelsTargetOnly(p1, p2, m) ==
@@ -75,7 +68,6 @@ functions
   pre p1 <> p2 and p1 <> m and p2 <> m
   post RESULT;
 
-  -- 定律：单裁被撤回的正向位点或单裁撤回或裁剪已钉住位点均被拒，成对裁剪未钉住撤回对时闭合通过。
   -- REQ-1
   law_danglingPlusCompactionRejected : nat * nat +> bool
   law_danglingPlusCompactionRejected(p, m) ==
@@ -89,7 +81,6 @@ functions
   pre p <> m
   post RESULT;
 
-  -- 定律：被撤回的位点纳入依据基后健全性判定恒为假，而未撤回正向位点单独成基恒为真。
   -- REQ-1
   -- REQ-3
   law_retractedBasisNeverSound : nat * nat +> bool

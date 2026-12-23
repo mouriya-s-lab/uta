@@ -1,4 +1,4 @@
--- 盯盘程序协调契约模块：以组合子五折静态校验装载程序规格并派生流绑定与效应集，门禁流订阅、效应发出、检查点推进与停机；端口间先后由 design/behavior 持有。
+-- @title: Program Runtime
 -- REQ-1
 -- REQ-3
 -- REQ-5
@@ -31,7 +31,6 @@ definitions
 types
   ProgramId = token;
   Checkpoint = token;
-  -- 程序装载规格：输入槽位到只读流绑定、组合子图、根节点与静态编译环境；编译环境声明列模式的槽位都须绑定到流
   -- REQ-1
   -- REQ-3
   ProgramSpec ::
@@ -40,16 +39,13 @@ types
     root     : nat
     env      : CompileEnv
   inv spec == dom spec.env.slotSchemas subset dom spec.bindings;
-  -- 程序运行状态：Running=运行中，Halted=已停机
   ProgramStatus = <Running> | <Halted>;
-  -- 已装载程序：停机后授权、声明与历史检查点原样保留
   Program ::
-    streams     : set of uta_hub_integrationRegistry`StreamKey -- 授权订阅的观察流
-    effects     : set of EffectTag                             -- 声明的效应集合
-    checkpoints : set of Checkpoint                            -- 已推进的检查点
-    status      : ProgramStatus;                               -- 运行状态
+    streams     : set of uta_hub_integrationRegistry`StreamKey
+    effects     : set of EffectTag
+    checkpoints : set of Checkpoint
+    status      : ProgramStatus;
 
--- 已装载的盯盘程序。
 state Programs of
   programs : map ProgramId to Program
 init s == s = mk_Programs({|->})
