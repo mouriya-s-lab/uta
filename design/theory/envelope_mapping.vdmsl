@@ -5,6 +5,7 @@ module envelope_mapping
 exports
   types
     struct ContractMode;
+    struct FieldRole;
     struct EnvelopeRule;
     struct EnvelopeDraft;
     struct MappingCheck
@@ -20,14 +21,16 @@ types
   -- 合约形态：StandaloneInstrument=标准独立商品，EmbeddedDerivative=经特殊字段表达的嵌入式衍生品
   ContractMode = <StandaloneInstrument> | <EmbeddedDerivative>;
 
-  -- 信封映射规则：锚点字段与衍生品特殊字段互斥，避免同一字段号同时承担两类语义
+  -- 规则字段的角色：Anchor=任何形态必填的锚点字段，Derivative=嵌入式衍生品必填的特殊字段
+  FieldRole = <Anchor> | <Derivative>;
+
+  -- 信封映射规则：每个字段号只承担一种角色，且至少有一个锚点字段
   -- REQ-2
   EnvelopeRule ::
-    schemaVer        : nat1          -- 规则期望的信封模式版本
-    anchorFields     : set1 of nat   -- 必填锚点字段集合
-    derivativeFields : set of nat    -- 嵌入式衍生品要求的特殊字段集合
-    injectedTags     : set of nat    -- 规则注入的元数据标签集合
-  inv r == r.anchorFields inter r.derivativeFields = {};
+    schemaVer    : nat1                  -- 规则期望的信封模式版本
+    fields       : map nat to FieldRole  -- 字段号承担的角色
+    injectedTags : set of nat            -- 规则注入的元数据标签集合
+  inv r == <Anchor> in set rng r.fields;
 
   -- 待校验信封草稿：携带上游来源版本、合约形态、已存在字段与来源标签
   EnvelopeDraft ::
@@ -44,17 +47,22 @@ types
                | <MissingDerivativeField>;
 
 functions
+  -- 规则中承担指定角色的字段号
+  fieldsAs : EnvelopeRule * FieldRole -> set of nat
+  fieldsAs(rule, role) ==
+    { f | f in set dom rule.fields & rule.fields(f) = role };
+
   -- 按版本失配 -> 缺锚点字段 -> 缺衍生品规则 -> 缺衍生品特殊字段 -> 校验通过依次失败封闭判定
   -- REQ-2
   validateEnvelope : EnvelopeRule * EnvelopeDraft +> MappingCheck
   validateEnvelope(rule, draft) ==
     if draft.schemaVer <> rule.schemaVer then
       <VersionMismatch>
-    elseif not (rule.anchorFields subset draft.presentFields) then
+    elseif not (fieldsAs(rule, <Anchor>) subset draft.presentFields) then
       <MissingAnchorField>
-    elseif draft.mode = <EmbeddedDerivative> and rule.derivativeFields = {} then
+    elseif draft.mode = <EmbeddedDerivative> and fieldsAs(rule, <Derivative>) = {} then
       <MissingDerivativeRule>
-    elseif draft.mode = <EmbeddedDerivative> and not (rule.derivativeFields subset draft.presentFields) then
+    elseif draft.mode = <EmbeddedDerivative> and not (fieldsAs(rule, <Derivative>) subset draft.presentFields) then
       <MissingDerivativeField>
     else
       <EnvelopeValid>;
@@ -70,7 +78,7 @@ functions
   -- REQ-2
   law_versionMismatchFailsClosed : nat1 * nat1 * nat +> bool
   law_versionMismatchFailsClosed(v1, v2, anchor) ==
-    let rule = mk_EnvelopeRule(v1, {anchor}, {}, {}),
+    let rule = mk_EnvelopeRule(v1, {anchor |-> <Anchor>}, {}),
         standalone = mk_EnvelopeDraft(v2, <StandaloneInstrument>, {anchor}, {}),
         derivative = mk_EnvelopeDraft(v2, <EmbeddedDerivative>, {}, {})
     in
@@ -83,7 +91,7 @@ functions
   -- REQ-2
   law_embeddedDerivativeDemandsSpecialFields : nat1 * nat * nat +> bool
   law_embeddedDerivativeDemandsSpecialFields(ver, anchor, optField) ==
-    let rule = mk_EnvelopeRule(ver, {anchor}, {optField}, {}),
+    let rule = mk_EnvelopeRule(ver, {anchor |-> <Anchor>, optField |-> <Derivative>}, {}),
         standalone = mk_EnvelopeDraft(ver, <StandaloneInstrument>, {anchor}, {}),
         missingOpt = mk_EnvelopeDraft(ver, <EmbeddedDerivative>, {anchor}, {}),
         completeOpt = mk_EnvelopeDraft(ver, <EmbeddedDerivative>, {anchor, optField}, {})
@@ -98,7 +106,7 @@ functions
   -- REQ-2
   law_projectTagsPreservesSourceAndInjected : nat * nat * nat +> bool
   law_projectTagsPreservesSourceAndInjected(anchor, tSrc, tInj) ==
-    let rule = mk_EnvelopeRule(1, {anchor}, {}, {tInj}),
+    let rule = mk_EnvelopeRule(1, {anchor |-> <Anchor>}, {tInj}),
         draft = mk_EnvelopeDraft(1, <StandaloneInstrument>, {anchor}, {tSrc}),
         tags = projectTags(rule, draft)
     in

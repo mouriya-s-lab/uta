@@ -29,8 +29,7 @@ module retraction_and_release_gate {
 
   pure val ENV_RULE: Env::EnvelopeRule = {
     schemaVer: 1,
-    anchorFields: Set(1),
-    derivativeFields: Set(2),
+    fields: Map(1 -> Env::FieldRole_Anchor, 2 -> Env::FieldRole_Derivative),
     injectedTags: Set(100),
   }
   pure val DRAFT_STANDALONE: Env::EnvelopeDraft = {
@@ -71,38 +70,38 @@ module retraction_and_release_gate {
     else if (cap.in(r.live.get(src).keys())) r.live.get(src).get(cap)
     else Reg::CapVerdict_Unknown
 
-  pure def laneClear(s: Wb::Boundary, ln: Wb::LaneKey): bool =
-    s.laneOf.keys().forall(x =>
-      s.laneOf.get(x) == ln implies (x.in(s.outcomes.keys()) or x.in(s.abandoned))
-    )
+  // 净有效观察与撤回关系均由日志算出，直调契约导出函数
+  def activePos: Set[Obs::PosId] = Obs::activeObservations(obs.log, obs.compacted)
+  def retractionOf: Obs::PosId -> Obs::PosId = Obs::retractions(obs.log)
 
-  pure def obsSoundPos(s: Obs::Journal): Set[Obs::PosId] =
-    Delta::netActive(s.liveEpochPos, s.signOf, s.supersedes).exclude(s.compacted)
-
-  pure def compactionClosure(s: Obs::Journal, p: Obs::PosId): Set[Obs::PosId] =
-    if (p.in(s.supersedes.keys()))
-      Set(p, s.supersedes.get(p))
+  def compactionClosure(p: Obs::PosId): Set[Obs::PosId] =
+    if (p.in(retractionOf.keys()))
+      Set(p, retractionOf.get(p))
     else
-      val revMinus = s.supersedes.keys().filter(m => s.supersedes.get(m) == p)
-      Set(p).union(revMinus)
+      Set(p).union(retractionOf.keys().filter(m => retractionOf.get(m) == p))
 
-  def streamPosSet: Set[Obs::PosId] =
-    obs.streamOf.keys().filter(p => obs.streamOf.get(p) == STREAM)
-
-  def streamStarted: bool = streamPosSet != Set()
+  def streamStarted: bool = Obs::streamEpochs(obs.log, STREAM) != Set()
 
   def currentStreamEpoch: int =
-    streamPosSet.fold(0, (acc, p) =>
-      val e = obs.epochOf.get(p)
-      if (e > acc) e else acc
-    )
+    Obs::streamEpochs(obs.log, STREAM).fold(0, (acc, e) => if (e > acc) e else acc)
 
   def pinnedPos: Set[Obs::PosId] =
     obs.pins.keys().fold(Set(), (acc, pid) => acc.union(obs.pins.get(pid)))
 
+  // 单据处境
+  def stageIs(t: Gate::TicketId, stage: Gate::TicketStage): bool =
+    t.in(gate.tickets.keys()) and gate.tickets.get(t).stage == stage
+  def isDrafting(t: Gate::TicketId): bool = stageIs(t, Gate::TicketStage_Drafting)
+  def isSubmitted(t: Gate::TicketId): bool = stageIs(t, Gate::TicketStage_Submitted)
+  def isApproved(t: Gate::TicketId): bool = stageIs(t, Gate::TicketStage_Approved)
+  def closedFor(t: Gate::TicketId, reason: Gate::CloseReason): bool =
+    stageIs(t, Gate::TicketStage_Closed({ reason: reason }))
+  def attemptsReleasedBy(t: Gate::TicketId): Set[Wb::AttemptId] =
+    if (t.in(gate.tickets.keys())) Gate::releasedAttempts(gate.tickets.get(t).stage) else Set()
+
   def basisValid(t: Gate::TicketId): bool =
-    t.in(gate.basisOf.keys()) and
-    Delta::basisSound(gate.basisOf.get(t), obs.liveEpochPos, obs.compacted, obs.signOf, obs.supersedes)
+    t.in(gate.tickets.keys()) and
+    Delta::basisSound(activePos, gate.tickets.get(t).basis)
 
   def inAdmitOrRelease(t: Gate::TicketId): bool =
     toAdmit.exists(p => p._1 == t) or
@@ -137,111 +136,57 @@ module retraction_and_release_gate {
 
   pure def obsAfter(s: Obs::Journal, call: Call): Obs::Journal = match call {
     | uta_observationStore(op) => match op {
-        | openEpoch(a) => {
-            ...s,
-            streamOf: s.streamOf.put(a.gapPos, a.sk),
-            epochOf: s.epochOf.put(a.gapPos, a.nextEpoch),
-            signOf: s.signOf.put(a.gapPos, Delta::DeltaSign_Plus),
-            liveEpochPos: s.liveEpochPos.filter(p => s.streamOf.get(p) != a.sk),
-          }
-        | appendPlus(a) => {
-            ...s,
-            streamOf: s.streamOf.put(a.pos, a.sk),
-            epochOf: s.epochOf.put(a.pos, a.epoch),
-            signOf: s.signOf.put(a.pos, Delta::DeltaSign_Plus),
-            liveEpochPos: s.liveEpochPos.union(Set(a.pos)),
-          }
-        | appendMinus(a) => {
-            ...s,
-            streamOf: s.streamOf.put(a.minusPos, s.streamOf.get(a.oldPos)),
-            epochOf: s.epochOf.put(a.minusPos, s.epochOf.get(a.oldPos)),
-            signOf: s.signOf.put(a.minusPos, Delta::DeltaSign_Minus),
-            supersedes: s.supersedes.put(a.minusPos, a.oldPos),
-            liveEpochPos: s.liveEpochPos.union(Set(a.minusPos)),
-          }
+        | openEpoch(a) => { ...s, log: s.log.put(a.gapPos, Obs::Entry_Anchor({ stream: a.sk, epoch: a.nextEpoch })) }
+        | appendPlus(a) => { ...s, log: s.log.put(a.pos, Obs::Entry_Plus({ stream: a.sk, epoch: a.epoch })) }
+        | appendMinus(a) => { ...s, log: s.log.put(a.minusPos, Obs::Entry_Minus({ target: a.oldPos })) }
         | pinBasis(a) => { ...s, pins: s.pins.put(a.pid, a.basis) }
         | unpinBasis(a) => { ...s, pins: mapWithout(s.pins, a.pid) }
-        | compactObs(a) => {
-            ...s,
-            compacted: s.compacted.union(a.targets),
-            liveEpochPos: s.liveEpochPos.exclude(a.targets),
-          }
+        | compactObs(a) => { ...s, compacted: s.compacted.union(a.targets) }
       }
     | _ => s
   }
 
+  pure def withTicketStage(s: Gate::Tickets, t: Gate::TicketId, stage: Gate::TicketStage): Gate::Tickets =
+    { tickets: s.tickets.put(t, { ...s.tickets.get(t), stage: stage }) }
+
   pure def gateAfter(s: Gate::Tickets, call: Call): Gate::Tickets = match call {
     | uta_hub_approvalGate(op) => match op {
         | draftTicket(a) => {
-            ...s,
-            latestVer: s.latestVer.put(a.t, 1),
-            basisOf: s.basisOf.put(a.t, a.basis),
-            envelopeOf: s.envelopeOf.put(a.t, a.draft),
+            tickets: s.tickets.put(a.t, { ver: 1, basis: a.basis, draft: a.draft, stage: Gate::TicketStage_Drafting }),
           }
         | reviseTicket(a) => {
-            ...s,
-            latestVer: s.latestVer.put(a.t, s.latestVer.get(a.t) + 1),
-            basisOf: s.basisOf.put(a.t, a.newBasis),
-            envelopeOf: s.envelopeOf.put(a.t, a.newDraft),
-            submittedVer: mapWithout(s.submittedVer, a.t),
+            tickets: s.tickets.put(a.t, {
+              ver: s.tickets.get(a.t).ver + 1, basis: a.newBasis, draft: a.newDraft, stage: Gate::TicketStage_Drafting,
+            }),
           }
-        | submitTicket(a) => {
-            ...s,
-            submittedVer: s.submittedVer.put(a.t, s.latestVer.get(a.t)),
-          }
+        | submitTicket(a) => withTicketStage(s, a.t, Gate::TicketStage_Submitted)
         | decideTicket(a) => match a.result {
             | DecideVerdict_Recorded => match a.rl {
-                | Ruling_Approved => {
-                    ...s,
-                    submittedVer: mapWithout(s.submittedVer, a.t),
-                    approvedVer: s.approvedVer.put(a.t, a.expectVer),
-                  }
-                | Ruling_Rejected => {
-                    ...s,
-                    submittedVer: mapWithout(s.submittedVer, a.t),
-                    closedReason: s.closedReason.put(a.t, Gate::CloseReason_DecisionRejected),
-                  }
+                | Ruling_Approved => withTicketStage(s, a.t, Gate::TicketStage_Approved)
+                | Ruling_Rejected => withTicketStage(s, a.t, Gate::TicketStage_Declined)
               }
             | DecideVerdict_VersionConflict => s
             | DecideVerdict_TicketClosed => s
           }
-        | recordRelease(a) => {
-            ...s,
-            releasedAttempt: s.releasedAttempt.put(a.t, a.att),
-            closedReason: s.closedReason.put(a.t, Gate::CloseReason_Released),
-          }
-        | closeTicket(a) => {
-            ...s,
-            closedReason: s.closedReason.put(a.t, a.reason),
-            submittedVer: mapWithout(s.submittedVer, a.t),
-          }
+        | recordRelease(a) => withTicketStage(s, a.t, Gate::TicketStage_Released({ attempt: a.att }))
+        | closeTicket(a) => withTicketStage(s, a.t, Gate::TicketStage_Closed({ reason: a.reason }))
       }
     | _ => s
   }
+
+  pure def withWriteStage(s: Wb::Boundary, a: Wb::AttemptId, stage: Wb::WriteStage): Wb::Boundary =
+    { attempts: s.attempts.put(a, { ...s.attempts.get(a), stage: stage }) }
 
   pure def wbAfter(s: Wb::Boundary, call: Call): Wb::Boundary = match call {
     | uta_hub_writeBoundary(op) => match op {
         | admitNormal(a) => match a.result {
             | AdmitVerdict_Admitted => {
-                ...s,
-                laneOf: s.laneOf.put(a.a, a.ln),
-                roleOf: s.roleOf.put(a.a, Wb::AdmitRole_Normal),
+                attempts: s.attempts.put(a.a, { role: Wb::Role_Normal({ lane: a.ln }), stage: Wb::WriteStage_Admitted }),
               }
             | AdmitVerdict_LaneBlocked => s
           }
-        | admitCancelHead(a) => match a.result {
-            | AdmitVerdict_Admitted => {
-                ...s,
-                laneOf: s.laneOf.put(a.a, s.laneOf.get(a.target)),
-                roleOf: s.roleOf.put(a.a, Wb::AdmitRole_CancelHead),
-                cancelTarget: s.cancelTarget.put(a.a, a.target),
-              }
-            | AdmitVerdict_LaneBlocked => s
-          }
-        | recordBarrier(a) => { ...s, barriers: s.barriers.union(Set(a.a)) }
-        | expireUnbarriered(a) => { ...s, outcomes: s.outcomes.put(a.a, Wb::WriteOutcome_NotSent) }
-        | settleOutcome(a) => { ...s, outcomes: s.outcomes.put(a.a, a.out) }
-        | abandonWaiting(a) => { ...s, abandoned: s.abandoned.union(Set(a.a)) }
+        | expireUnbarriered(a) => withWriteStage(s, a.a, Wb::WriteStage_NotSent)
+        | _ => s
       }
     | _ => s
   }
@@ -309,10 +254,10 @@ module retraction_and_release_gate {
     commit(uta_hub_integrationRegistry(Reg::closeSession({ src: SRC }))),
   }
 
-  // 开启观察流新纪元：REQ-3：写入严格递增纪元的代际缺口位置，并使该流旧活跃观察退出 liveEpochPos。
+  // 开启观察流新纪元：REQ-3：写入严格递增纪元的代际缺口位置，该流旧纪元观察随之不再净有效。
   action startObsEpoch(gapPos: Obs::PosId): bool = all {
     SRC.in(reg.live.keys()),
-    not(gapPos.in(obs.streamOf.keys())),
+    not(gapPos.in(obs.log.keys())),
     val nextEp = if (streamStarted) currentStreamEpoch + 1 else 1
     all {
       inflightApprovals' = inflightApprovals,
@@ -321,11 +266,11 @@ module retraction_and_release_gate {
     }
   }
 
-  // 追加正向观察增量：REQ-3：在当前纪元追加新的 <Plus> 观察位置进入 liveEpochPos。
+  // 追加正向观察增量：REQ-3：在当前纪元追加新的 <Plus> 观察位置。
   action appendObservation(pos: Obs::PosId): bool = all {
     SRC.in(reg.live.keys()),
     streamStarted,
-    not(pos.in(obs.streamOf.keys())),
+    not(pos.in(obs.log.keys())),
     val ep = currentStreamEpoch
     all {
       inflightApprovals' = inflightApprovals,
@@ -334,11 +279,11 @@ module retraction_and_release_gate {
     }
   }
 
-  // 追加负差分撤回观察：REQ-1、REQ-3：对当前净有效且未裁剪的 <Plus> 观察位置追加 <Minus> 负差分并记入 obs.supersedes。
+  // 追加负差分撤回观察：REQ-1、REQ-3：对当前净有效且未裁剪的 <Plus> 观察位置追加指向它的 <Minus> 负差分。
   action retractObservation(oldPos: Obs::PosId, minusPos: Obs::PosId): bool = all {
     SRC.in(reg.live.keys()),
-    oldPos.in(obsSoundPos(obs)),
-    not(minusPos.in(obs.streamOf.keys())),
+    oldPos.in(activePos),
+    not(minusPos.in(obs.log.keys())),
     inflightApprovals' = inflightApprovals,
     hubWiresUnchanged,
     commit(uta_observationStore(Obs::appendMinus({ oldPos: oldPos, minusPos: minusPos }))),
@@ -347,8 +292,8 @@ module retraction_and_release_gate {
   // ---------- 意图起草、修订与送审 ----------
   // 起草写意图单据：REQ-1、REQ-2：基于当前净有效观察位置与信封草稿起草第 1 版单据。
   action proposeTicket(t: Gate::TicketId, p: Obs::PosId, draft: Env::EnvelopeDraft): bool = all {
-    not(t.in(gate.latestVer.keys())),
-    p.in(obsSoundPos(obs)),
+    not(t.in(gate.tickets.keys())),
+    p.in(activePos),
     inflightApprovals' = inflightApprovals,
     hubWiresUnchanged,
     commit(uta_hub_approvalGate(Gate::draftTicket({ t: t, basis: Set(p), draft: draft }))),
@@ -356,11 +301,9 @@ module retraction_and_release_gate {
 
   // 并发修订单据：REQ-1、REQ-2：在获批与关闭前递增版本并替换观察依据与信封草稿，撤销旧版送审状态。
   action reviseDraft(t: Gate::TicketId, p: Obs::PosId, newDraft: Env::EnvelopeDraft): bool = all {
-    t.in(gate.latestVer.keys()),
-    not(t.in(gate.closedReason.keys())),
-    not(t.in(gate.approvedVer.keys())),
-    gate.latestVer.get(t) < 3,
-    p.in(obsSoundPos(obs)),
+    isDrafting(t) or isSubmitted(t),
+    gate.tickets.get(t).ver < 3,
+    p.in(activePos),
     inflightApprovals' = inflightApprovals,
     hubWiresUnchanged,
     commit(uta_hub_approvalGate(Gate::reviseTicket({ t: t, newBasis: Set(p), newDraft: newDraft }))),
@@ -368,11 +311,8 @@ module retraction_and_release_gate {
 
   // 送审当前版本：REQ-1：登记当前最新版本为送审版本，并将 (t, expectVer) 放入在途审批线。
   action submitForApproval(t: Gate::TicketId): bool = all {
-    t.in(gate.latestVer.keys()),
-    not(t.in(gate.closedReason.keys())),
-    not(t.in(gate.submittedVer.keys())),
-    not(t.in(gate.approvedVer.keys())),
-    val ver = gate.latestVer.get(t)
+    isDrafting(t),
+    val ver = gate.tickets.get(t).ver
     all {
       inflightApprovals' = inflightApprovals.union(Set((t, ver))),
       hubWiresUnchanged,
@@ -382,9 +322,7 @@ module retraction_and_release_gate {
 
   // 提交方主动撤回未获批单据：REQ-1：在外部裁决批准前主动撤销草稿或待审单据，以 <Withdrawn> 关闭。
   action proposerWithdrawTicket(t: Gate::TicketId): bool = all {
-    t.in(gate.latestVer.keys()),
-    not(t.in(gate.closedReason.keys())),
-    not(t.in(gate.approvedVer.keys())),
+    isDrafting(t) or isSubmitted(t),
     inflightApprovals' = inflightApprovals,
     hubWiresUnchanged,
     commit(uta_hub_approvalGate(Gate::closeTicket({ t: t, reason: Gate::CloseReason_Withdrawn }))),
@@ -394,14 +332,10 @@ module retraction_and_release_gate {
   // 滞后审批裁决：REQ-1：外部裁决系统仅凭在途审批线 (t, expectVer) 回传裁决（不窥探中枢关单状态），已关闭单据由端口返 <TicketClosed>，版本失配返 <VersionConflict>。
   action ruleOnTicket(t: Gate::TicketId, expectVer: int, rl: Gate::Ruling): bool = all {
     (t, expectVer).in(inflightApprovals),
-    t.in(gate.latestVer.keys()),
+    t.in(gate.tickets.keys()),
     val res =
-      if (t.in(gate.closedReason.keys())) Gate::DecideVerdict_TicketClosed
-      else if (
-        t.in(gate.submittedVer.keys()) and
-        gate.submittedVer.get(t) == expectVer and
-        not(t.in(gate.approvedVer.keys()))
-      ) Gate::DecideVerdict_Recorded
+      if (not(Gate::isOpen(gate.tickets.get(t).stage))) Gate::DecideVerdict_TicketClosed
+      else if (isSubmitted(t) and gate.tickets.get(t).ver == expectVer) Gate::DecideVerdict_Recorded
       else Gate::DecideVerdict_VersionConflict
     all {
       inflightApprovals' = inflightApprovals.exclude(Set((t, expectVer))),
@@ -413,8 +347,7 @@ module retraction_and_release_gate {
   // ---------- 中枢放行核对与钉住 ----------
   // 核查上游在线能力：REQ-2：依据健全时查询能力；Available 入待钉住线，Unsupported 入待关单线，Unavailable 暂挂待重连，Unknown 保持挂起。
   action checkReleaseCap(t: Gate::TicketId): bool = all {
-    t.in(gate.approvedVer.keys()),
-    not(t.in(gate.closedReason.keys())),
+    isApproved(t),
     basisValid(t),
     not(inAdmitOrRelease(t)),
     val res = evalCap(reg, SRC, CAP)
@@ -439,12 +372,11 @@ module retraction_and_release_gate {
   // 钉住放行依据：REQ-1、REQ-2：确认依据健全且在线能力为 Available 后调用 pinBasis 保护其不被裁剪，并携带获批信封草稿进入准入线。
   action pinTicketBasis(t: Gate::TicketId, pid: Obs::PinId): bool = all {
     t.in(toPin),
-    not(t.in(gate.closedReason.keys())),
+    isApproved(t),
     basisValid(t),
-    t.in(gate.envelopeOf.keys()),
     evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available,
     not(pid.in(obs.pins.keys())),
-    val draft = gate.envelopeOf.get(t)
+    val draft = gate.tickets.get(t).draft
     all {
       inflightApprovals' = inflightApprovals,
       deferredByDisconnect' = deferredByDisconnect,
@@ -453,18 +385,18 @@ module retraction_and_release_gate {
       toAdmit' = toAdmit.union(Set((t, pid, draft))),
       toRecordRelease' = toRecordRelease,
       toUnpin' = toUnpin,
-      commit(uta_observationStore(Obs::pinBasis({ pid: pid, basis: gate.basisOf.get(t) }))),
+      commit(uta_observationStore(Obs::pinBasis({ pid: pid, basis: gate.tickets.get(t).basis }))),
     }
   }
 
   // 外部写边界准入：REQ-1、REQ-2：确认依据健全且能力在线可用后调用 admitNormal，保持获批草稿原样传入放行线；若车道拥堵则释放钉住并保持单据待放行。
   action admitWriteAttempt(t: Gate::TicketId, pid: Obs::PinId, draft: Env::EnvelopeDraft, a: Wb::AttemptId): bool = all {
     (t, pid, draft).in(toAdmit),
-    not(t.in(gate.closedReason.keys())),
+    isApproved(t),
     basisValid(t),
     evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available,
-    not(a.in(wb.laneOf.keys())),
-    val res = if (laneClear(wb, LANE)) Wb::AdmitVerdict_Admitted else Wb::AdmitVerdict_LaneBlocked
+    not(a.in(wb.attempts.keys())),
+    val res = if (Wb::laneClear(wb.attempts, LANE)) Wb::AdmitVerdict_Admitted else Wb::AdmitVerdict_LaneBlocked
     all {
       inflightApprovals' = inflightApprovals,
       deferredByDisconnect' = deferredByDisconnect,
@@ -480,7 +412,7 @@ module retraction_and_release_gate {
   // 准入前上游声明不支持中止并转入解钉关单：REQ-2：已钉住依据待准入的单据若遇到上游在线声明 <Unsupported>，移出准入线、转入解钉并进入不支持待关单线。
   action abortAdmitUnsupported(t: Gate::TicketId, pid: Obs::PinId, draft: Env::EnvelopeDraft): bool = all {
     (t, pid, draft).in(toAdmit),
-    not(t.in(gate.closedReason.keys())),
+    isApproved(t),
     evalCap(reg, SRC, CAP) == Reg::CapVerdict_Unsupported,
     inflightApprovals' = inflightApprovals,
     deferredByDisconnect' = deferredByDisconnect,
@@ -495,10 +427,9 @@ module retraction_and_release_gate {
   // 记录放行结果：REQ-1、REQ-2：确认依据仍健全、在线能力为 Available 且放行草稿与获批版本完全一致后记录放行，并将钉住凭据转入待解除线。
   action finalizeRelease(t: Gate::TicketId, pid: Obs::PinId, a: Wb::AttemptId, draft: Env::EnvelopeDraft): bool = all {
     (t, pid, a, draft).in(toRecordRelease),
-    not(t.in(gate.closedReason.keys())),
+    isApproved(t),
     basisValid(t),
-    t.in(gate.envelopeOf.keys()),
-    draft == gate.envelopeOf.get(t),
+    draft == gate.tickets.get(t).draft,
     evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available,
     inflightApprovals' = inflightApprovals,
     deferredByDisconnect' = deferredByDisconnect,
@@ -529,8 +460,7 @@ module retraction_and_release_gate {
 
   // 依据失效关闭单据：REQ-1：已批准单据依据被 <Minus> 撤回、换代或裁剪时以 <BasisLost> 关闭单据。
   action closeBasisLost(t: Gate::TicketId): bool = all {
-    t.in(gate.approvedVer.keys()),
-    not(t.in(gate.closedReason.keys())),
+    isApproved(t),
     not(basisValid(t)),
     not(inRecordRelease(t)),
     val droppedAdmits = toAdmit.filter(p => p._1 == t)
@@ -550,7 +480,7 @@ module retraction_and_release_gate {
   // 在线能力不支持关闭单据：REQ-2：消费经在线能力核查进入 toCloseUnsupported 的凭据线并在临门复核上游仍在线声明 <Unsupported> 后，以 <Unsupported> 关闭单据。
   action closeUnsupported(t: Gate::TicketId): bool = all {
     t.in(toCloseUnsupported),
-    not(t.in(gate.closedReason.keys())),
+    isApproved(t),
     evalCap(reg, SRC, CAP) == Reg::CapVerdict_Unsupported,
     inflightApprovals' = inflightApprovals,
     deferredByDisconnect' = deferredByDisconnect,
@@ -564,10 +494,8 @@ module retraction_and_release_gate {
 
   // 等待超时关闭未放行单据：REQ-1：单据等待审批或等待放行期间超时作废，以 <Expired> 关闭并回收已钉住但未进入放行的依据。
   action hubExpireTicket(t: Gate::TicketId): bool = all {
-    t.in(gate.latestVer.keys()),
-    not(t.in(gate.closedReason.keys())),
+    isSubmitted(t) or isApproved(t),
     not(inRecordRelease(t)),
-    t.in(gate.submittedVer.keys()) or t.in(gate.approvedVer.keys()),
     val droppedAdmits = toAdmit.filter(p => p._1 == t)
     val droppedPins = droppedAdmits.map(p => (p._1, p._2))
     all {
@@ -598,12 +526,12 @@ module retraction_and_release_gate {
   // ---------- 并发保留期裁剪 ----------
   // 裁剪未钉住观察位置：REQ-1：按双向闭合规则裁剪未被 obs.pins 钉住的观察位置，撤回对 <Minus> 与被撤回 <Plus> 仅成对提交且均未钉住时一并裁剪。
   action compactUnpinned(p: Obs::PosId): bool = all {
-    p.in(obs.streamOf.keys()),
-    val targets = compactionClosure(obs, p).exclude(obs.compacted)
+    p.in(obs.log.keys()),
+    val targets = compactionClosure(p).exclude(obs.compacted)
     all {
       targets != Set(),
-      targets.subseteq(obs.streamOf.keys()),
-      Delta::compactionClosed(targets, obs.compacted, obs.supersedes, pinnedPos),
+      targets.subseteq(obs.log.keys()),
+      Delta::compactionClosed(retractionOf, obs.compacted, targets, pinnedPos),
       inflightApprovals' = inflightApprovals,
       hubWiresUnchanged,
       commit(uta_observationStore(Obs::compactObs({ targets: targets }))),
@@ -680,51 +608,49 @@ module retraction_and_release_gate {
   }
 
   // ---------- 安全性质：写在对外可观察的线上 ----------
-  // 已放行尝试必已准入写边界且在途放行草稿与获批信封一致：REQ-1、REQ-2：凡已记入 gate.releasedAttempt 的尝试必在 wb.laneOf 中，且待准入与待记放行线携带的信封草稿始终与 gate.envelopeOf 一致。
+  // 已放行尝试必已准入写边界且在途放行草稿与获批信封一致：REQ-1、REQ-2：凡已放行单据记下的尝试必已登记于写边界，且待准入与待记放行线携带的信封草稿始终与单据当前草稿一致。
   val releasedMatchesLatestAndAdmitted =
-    gate.releasedAttempt.keys().forall(t =>
-      gate.releasedAttempt.get(t).in(wb.laneOf.keys())
-    ) and
+    gate.tickets.keys().forall(t => attemptsReleasedBy(t).subseteq(wb.attempts.keys())) and
     toAdmit.forall(p =>
-      p._1.in(gate.envelopeOf.keys()) and
-      p._3 == gate.envelopeOf.get(p._1)
+      p._1.in(gate.tickets.keys()) and
+      p._3 == gate.tickets.get(p._1).draft
     ) and
     toRecordRelease.forall(r =>
-      r._1.in(gate.envelopeOf.keys()) and
-      r._4 == gate.envelopeOf.get(r._1)
+      r._1.in(gate.tickets.keys()) and
+      r._4 == gate.tickets.get(r._1).draft
     )
 
-  // 放行在途单据的观察依据全程受钉住保护且未被裁剪：REQ-1：凡处于待准入或待记放行在途的单据，其钉住凭据仍在 obs.pins 中覆盖 gate.basisOf 且未被 obs.compacted 裁剪。
+  // 放行在途单据的观察依据全程受钉住保护且未被裁剪：REQ-1：凡处于待准入或待记放行在途的单据，其钉住凭据仍在 obs.pins 中覆盖单据依据且未被 obs.compacted 裁剪。
   val inflightReleaseBasisPinnedAndUncompacted =
     toAdmit.forall(p =>
-      p._1.in(gate.basisOf.keys()) and
+      p._1.in(gate.tickets.keys()) and
       p._2.in(obs.pins.keys()) and
-      gate.basisOf.get(p._1).subseteq(obs.pins.get(p._2)) and
+      gate.tickets.get(p._1).basis.subseteq(obs.pins.get(p._2)) and
       obs.pins.get(p._2).intersect(obs.compacted) == Set()
     ) and
     toRecordRelease.forall(r =>
-      r._1.in(gate.basisOf.keys()) and
+      r._1.in(gate.tickets.keys()) and
       r._2.in(obs.pins.keys()) and
-      gate.basisOf.get(r._1).subseteq(obs.pins.get(r._2)) and
+      gate.tickets.get(r._1).basis.subseteq(obs.pins.get(r._2)) and
       obs.pins.get(r._2).intersect(obs.compacted) == Set()
     )
 
-  // 失效依据或非可用能力绝不准入或新放行：REQ-1、REQ-2：经 admitNormal 准入写边界或经 recordRelease 记入放行的单据，当时观察依据必满足理论 basisSound 且上游在线能力必为 <Available>，且放行尝试已登记于 wb.laneOf。
+  // 失效依据或非可用能力绝不准入或新放行：REQ-1、REQ-2：经 admitNormal 准入写边界或经 recordRelease 记入放行的单据，当时观察依据必满足理论 basisSound 且上游在线能力必为 <Available>，且放行尝试已登记于写边界。
   val noNewReleaseWithInvalidBasis = match lastCall {
     | uta_hub_writeBoundary(op) => match op {
         | admitNormal(a) =>
             a.result == Wb::AdmitVerdict_Admitted implies
               toRecordRelease.exists(r =>
                 r._3 == a.a and
-                Delta::basisSound(gate.basisOf.get(r._1), obs.liveEpochPos, obs.compacted, obs.signOf, obs.supersedes) and
+                basisValid(r._1) and
                 evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available
               )
         | _ => true
       }
     | uta_hub_approvalGate(op) => match op {
         | recordRelease(a) =>
-            a.att.in(wb.laneOf.keys()) and
-            Delta::basisSound(gate.basisOf.get(a.t), obs.liveEpochPos, obs.compacted, obs.signOf, obs.supersedes) and
+            a.att.in(wb.attempts.keys()) and
+            basisValid(a.t) and
             evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available
         | _ => true
       }
@@ -750,21 +676,19 @@ module retraction_and_release_gate {
     } and
     deferredByDisconnect.intersect(toCloseUnsupported) == Set() and
     deferredByDisconnect.intersect(toPin) == Set() and
-    gate.closedReason.keys().forall(t =>
-      gate.closedReason.get(t) == Gate::CloseReason_Unsupported implies
-        (not(t.in(deferredByDisconnect)) and not(t.in(gate.releasedAttempt.keys())))
+    gate.tickets.keys().forall(t =>
+      closedFor(t, Gate::CloseReason_Unsupported) implies not(t.in(deferredByDisconnect))
     )
 
-  // 负差分撤回对双向裁剪闭合且绝不撤销已放行的不可逆写记录：REQ-1、REQ-3：<Minus> 与被撤回 <Plus> 在 obs.compacted 中双向同进同出，且即使观察依据被负差分撤回，已进入 gate.releasedAttempt 的尝试在 wb.laneOf 中仍不可逆保留且不会被标为未发出。
+  // 负差分撤回对双向裁剪闭合且绝不撤销已放行的不可逆写记录：REQ-1、REQ-3：<Minus> 与被撤回 <Plus> 在 obs.compacted 中双向同进同出，且即使观察依据被负差分撤回，已放行单据记下的尝试在写边界中仍不可逆保留且不会被标为未发出。
   val minusDeltaConfinedToObsUniverse =
-    obs.supersedes.keys().forall(m =>
-      m.in(obs.compacted) == obs.supersedes.get(m).in(obs.compacted)
+    retractionOf.keys().forall(m =>
+      m.in(obs.compacted) == retractionOf.get(m).in(obs.compacted)
     ) and
-    gate.releasedAttempt.keys().forall(t =>
-      val a = gate.releasedAttempt.get(t)
-      a.in(wb.laneOf.keys()) and
-      not(a.in(wb.outcomes.keys()) and wb.outcomes.get(a) == Wb::WriteOutcome_NotSent)
-    )
+    gate.tickets.keys().forall(t => attemptsReleasedBy(t).forall(a =>
+      a.in(wb.attempts.keys()) and
+      wb.attempts.get(a).stage != Wb::WriteStage_NotSent
+    ))
 
   val safety =
     releasedMatchesLatestAndAdmitted and
@@ -780,25 +704,19 @@ module retraction_and_release_gate {
         | decideTicket(a) =>
             a.result == Gate::DecideVerdict_VersionConflict and
             a.rl == Gate::Ruling_Approved and
-            a.t.in(gate.submittedVer.keys()) and
-            not(a.t.in(gate.approvedVer.keys())) and
-            a.expectVer < gate.submittedVer.get(a.t)
+            isSubmitted(a.t) and
+            a.expectVer < gate.tickets.get(a.t).ver
         | _ => false
       }
     | _ => false
   }
   pure val maxSteps_witnessStaleApprovalRejectedAfterRevision = 45
 
-  // 批准后依据被负差分撤回导致关单不放行：REQ-1：批准后依据被 appendMinus 记入 obs.supersedes（<Minus>）撤回，放行门以 <BasisLost> 关闭单据而非放行。
+  // 批准后依据被负差分撤回导致关单不放行：REQ-1：批准后依据被 appendMinus 撤回，放行门以 <BasisLost> 关闭单据而非放行。
   val witnessRetractedBasisClosesApprovedTicket =
-    gate.closedReason.keys().exists(t =>
-      gate.closedReason.get(t) == Gate::CloseReason_BasisLost and
-      t.in(gate.approvedVer.keys()) and
-      not(t.in(gate.releasedAttempt.keys())) and
-      obs.supersedes.keys().exists(m =>
-        obs.signOf.get(m) == Delta::DeltaSign_Minus and
-        obs.supersedes.get(m).in(gate.basisOf.get(t))
-      )
+    gate.tickets.keys().exists(t =>
+      closedFor(t, Gate::CloseReason_BasisLost) and
+      retractionOf.keys().exists(m => retractionOf.get(m).in(gate.tickets.get(t).basis))
     )
   pure val maxSteps_witnessRetractedBasisClosesApprovedTicket = 40
 
@@ -808,19 +726,14 @@ module retraction_and_release_gate {
     lastCall == uta_hub_integrationRegistry(Reg::queryCapability({
       src: SRC, cap: CAP, result: Reg::CapVerdict_Unavailable,
     })) and
-    deferredByDisconnect.exists(t =>
-      t.in(gate.approvedVer.keys()) and
-      not(t.in(gate.closedReason.keys())) and
-      not(t.in(gate.releasedAttempt.keys()))
-    )
+    deferredByDisconnect.exists(t => isApproved(t))
   pure val maxSteps_witnessTransientDisconnectDefersWithoutClosing = 45
 
   // 负差分撤回对成对闭合裁剪：REQ-1、REQ-3：已产生 <Minus> 撤回对的未钉住观察位置在保留期推进时被 compactObs 成对同时收入 obs.compacted。
   val witnessRetractedPairCompacted =
-    obs.supersedes.keys().exists(m =>
-      obs.signOf.get(m) == Delta::DeltaSign_Minus and
+    retractionOf.keys().exists(m =>
       m.in(obs.compacted) and
-      obs.supersedes.get(m).in(obs.compacted)
+      retractionOf.get(m).in(obs.compacted)
     )
   pure val maxSteps_witnessRetractedPairCompacted = 45
 
@@ -837,15 +750,11 @@ module retraction_and_release_gate {
     obs.pins.keys().forall(pid => obs.pins.get(pid).intersect(obs.compacted) == Set())
   pure val maxSteps_witnessPinnedBasisProtectedFromCompaction = 40
 
-  // 放行后原依据被负差分撤回但效应不可逆保留：REQ-1、REQ-3：单据已放行记入 gate.releasedAttempt 后，其原观察依据被 appendMinus 记入 obs.supersedes（<Minus>）撤回，但 gate.releasedAttempt 与 wb.laneOf 仍不可逆保留。
+  // 放行后原依据被负差分撤回但效应不可逆保留：REQ-1、REQ-3：单据放行后其原观察依据被 appendMinus 撤回，但单据仍为已放行且所记尝试仍登记于写边界。
   val witnessMinusAfterReleaseKeepsEffectIntact =
-    gate.releasedAttempt.keys().exists(t =>
-      gate.closedReason.get(t) == Gate::CloseReason_Released and
-      gate.releasedAttempt.get(t).in(wb.laneOf.keys()) and
-      obs.supersedes.keys().exists(m =>
-        obs.signOf.get(m) == Delta::DeltaSign_Minus and
-        obs.supersedes.get(m).in(gate.basisOf.get(t))
-      )
+    gate.tickets.keys().exists(t =>
+      attemptsReleasedBy(t).exists(a => a.in(wb.attempts.keys())) and
+      retractionOf.keys().exists(m => retractionOf.get(m).in(gate.tickets.get(t).basis))
     )
   pure val maxSteps_witnessMinusAfterReleaseKeepsEffectIntact = 65
 
@@ -854,26 +763,28 @@ module retraction_and_release_gate {
     SRC.in(reg.live.keys()) and
     CAP.in(reg.live.get(SRC).keys()) and
     reg.live.get(SRC).get(CAP) == Reg::CapVerdict_Unsupported and
-    gate.closedReason.keys().exists(t =>
-      gate.closedReason.get(t) == Gate::CloseReason_Unsupported and
-      not(t.in(gate.releasedAttempt.keys()))
-    )
+    gate.tickets.keys().exists(t => closedFor(t, Gate::CloseReason_Unsupported))
   pure val maxSteps_witnessUnsupportedOnlineClosesTicket = 45
+
+  // 钉住依据后上游转为不支持时中止准入：REQ-2：已批准单据钉住依据等待准入期间上游重连并声明 <Unsupported>，单据退出准入线并同时进入待解钉线与不支持待关单线，未占用写车道。
+  val witnessUnsupportedAfterPinAbortsAdmission =
+    lastCall == NoCall and
+    toUnpin.exists(u =>
+      isApproved(u._1) and
+      u._1.in(toCloseUnsupported) and
+      u._2.in(obs.pins.keys()) and
+      not(inAdmitOrRelease(u._1))
+    )
+  pure val maxSteps_witnessUnsupportedAfterPinAbortsAdmission = 60
 
   // 提交方在放行前主动撤回单据：REQ-1：未获批单据在草稿或待审批阶段被提交方主动撤回，以 <Withdrawn> 关闭且不产生写放行。
   val witnessTicketWithdrawnBeforeRelease =
-    gate.closedReason.keys().exists(t =>
-      gate.closedReason.get(t) == Gate::CloseReason_Withdrawn and
-      not(t.in(gate.releasedAttempt.keys()))
-    )
+    gate.tickets.keys().exists(t => closedFor(t, Gate::CloseReason_Withdrawn))
   pure val maxSteps_witnessTicketWithdrawnBeforeRelease = 40
 
   // 单据等待超时作废关闭：REQ-1：等待外部裁决或等待放行的未放行单据因超时以 <Expired> 关闭且不产生写放行。
   val witnessTicketExpiredBeforeRelease =
-    gate.closedReason.keys().exists(t =>
-      gate.closedReason.get(t) == Gate::CloseReason_Expired and
-      not(t.in(gate.releasedAttempt.keys()))
-    )
+    gate.tickets.keys().exists(t => closedFor(t, Gate::CloseReason_Expired))
   pure val maxSteps_witnessTicketExpiredBeforeRelease = 40
 
   // 已关闭单据拒收迟到外部裁决：REQ-1：单据在待审期间被关闭后，外部裁决系统迟到回传的裁决被 decideTicket 安全返回 <TicketClosed> 而不改写状态。
@@ -881,7 +792,7 @@ module retraction_and_release_gate {
     | uta_hub_approvalGate(op) => match op {
         | decideTicket(a) =>
             a.result == Gate::DecideVerdict_TicketClosed and
-            a.t.in(gate.closedReason.keys())
+            not(Gate::isOpen(gate.tickets.get(a.t).stage))
         | _ => false
       }
     | _ => false
@@ -892,13 +803,11 @@ module retraction_and_release_gate {
   val witnessAdmitAbortExpiresUnbarriered = match lastCall {
     | uta_hub_writeBoundary(op) => match op {
         | expireUnbarriered(a) =>
-            a.a.in(wb.outcomes.keys()) and
-            wb.outcomes.get(a.a) == Wb::WriteOutcome_NotSent and
+            wb.attempts.get(a.a).stage == Wb::WriteStage_NotSent and
             toUnpin.exists(u =>
-              u._1.in(gate.approvedVer.keys()) and
-              not(u._1.in(gate.releasedAttempt.keys())) and
+              isApproved(u._1) and
               u._2.in(obs.pins.keys()) and
-              (not(Delta::basisSound(gate.basisOf.get(u._1), obs.liveEpochPos, obs.compacted, obs.signOf, obs.supersedes)) or
+              (not(basisValid(u._1)) or
                evalCap(reg, SRC, CAP) != Reg::CapVerdict_Available)
             )
         | _ => false
@@ -912,16 +821,8 @@ module retraction_and_release_gate {
     | uta_hub_writeBoundary(op) => match op {
         | admitNormal(a) =>
             a.result == Wb::AdmitVerdict_LaneBlocked and
-            wb.laneOf.keys().exists(a1 =>
-              wb.laneOf.get(a1) == a.ln and
-              not(a1.in(wb.outcomes.keys())) and
-              not(a1.in(wb.abandoned))
-            ) and
-            toUnpin.exists(u =>
-              u._1.in(gate.approvedVer.keys()) and
-              not(u._1.in(gate.closedReason.keys())) and
-              u._2.in(obs.pins.keys())
-            )
+            not(Wb::laneClear(wb.attempts, a.ln)) and
+            toUnpin.exists(u => isApproved(u._1) and u._2.in(obs.pins.keys()))
         | _ => false
       }
     | _ => false

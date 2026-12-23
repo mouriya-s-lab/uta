@@ -121,23 +121,29 @@ module async_injection_and_halt {
     | uta_hub_programRuntime(op) => match op {
         | loadProgram(a) => match a.result {
             | FoldVerdict_FoldPassed => {
-                ...s,
-                streamsOf: s.streamsOf.put(a.p, derivedStreamsOf(a.spec)),
-                effectsOf: s.effectsOf.put(a.p, Comb::foldDeclaredEffects(a.spec.expr, a.spec.root)),
-                checkpoints: s.checkpoints.put(a.p, Set()),
+                programs: s.programs.put(a.p, {
+                  streams: derivedStreamsOf(a.spec),
+                  effects: Comb::foldDeclaredEffects(a.spec.expr, a.spec.root),
+                  checkpoints: Set(),
+                  status: ProgRt::ProgramStatus_Running,
+                }),
               }
             | FoldVerdict_FoldFailure(_) => s
           }
         | authorizeSubscription(_) => s
-        | advanceCheckpoint(a) => {
-            ...s,
-            checkpoints: s.checkpoints.put(a.p, s.checkpoints.get(a.p).union(Set(a.nextCp))),
-          }
+        | advanceCheckpoint(a) =>
+            val prog = s.programs.get(a.p)
+            { programs: s.programs.put(a.p, { ...prog, checkpoints: prog.checkpoints.union(Set(a.nextCp)) }) }
         | emitEffect(_) => s
-        | haltProgram(a) => { ...s, halted: s.halted.union(Set(a.p)) }
+        | haltProgram(a) => {
+            programs: s.programs.put(a.p, { ...s.programs.get(a.p), status: ProgRt::ProgramStatus_Halted }),
+          }
       }
     | _ => s
   }
+
+  def progHalted: bool =
+    PROG.in(progRt.programs.keys()) and progRt.programs.get(PROG).status == ProgRt::ProgramStatus_Halted
 
   action commit(call: Call): bool = all {
     lastCall' = call,
@@ -190,7 +196,7 @@ module async_injection_and_halt {
   // ---------- 中枢装载、注册、触发投递与效应收束 ----------
   // 装载链式程序：登记三段链式组合子程序与声明效应白名单。
   action hubLoadProgram: bool = all {
-    not(PROG.in(progRt.effectsOf.keys())),
+    not(PROG.in(progRt.programs.keys())),
     val verdict = Comb::runFiveFolds(PROG_SPEC.expr, PROG_SPEC.root, PROG_SPEC.env)
     all {
       hostWiresUnchanged, dispatchWiresUnchanged, commitWiresUnchanged, queuesUnchanged,
@@ -211,9 +217,9 @@ module async_injection_and_halt {
   // 投递或崩溃重投触发事件：未停机且检查点未提交时，向当前代宿主投递触发事件（含崩溃后重投）。
   action hubDispatchTrigger(t: str): bool = all {
     t.in(TRIGGERS),
-    PROG.in(progRt.checkpoints.keys()),
-    not(PROG.in(progRt.halted)),
-    not(TRIGGER_CP.get(t).in(progRt.checkpoints.get(PROG))),
+    PROG.in(progRt.programs.keys()),
+    not(progHalted),
+    not(TRIGGER_CP.get(t).in(progRt.programs.get(PROG).checkpoints)),
     not(t.in(triggerSentEpoch.keys())) or triggerSentEpoch.get(t) < hostEpoch,
     triggerSentEpoch' = triggerSentEpoch.put(t, hostEpoch),
     respSentEpoch' = respSentEpoch,
@@ -228,15 +234,15 @@ module async_injection_and_halt {
   // 校验程序效应权限：程序未停机且效应标签在白名单内时，经 emitEffect 移入待入网线。
   action hubVerifyEmit(m: HostOutput): bool = all {
     m.in(inflightToHub),
-    not(PROG.in(progRt.halted)),
+    not(progHalted),
     m.eff != Nil,
     val e = match m.eff {
       | Some(x) => x
       | Nil => { req: "", ek: EK_EXPIRE }
     }
     all {
-      PROG.in(progRt.effectsOf.keys()),
-      e.ek.in(progRt.effectsOf.get(PROG)),
+      PROG.in(progRt.programs.keys()),
+      e.ek.in(progRt.programs.get(PROG).effects),
       inflightToHub' = inflightToHub.exclude(Set(m)),
       toGateway' = toGateway.union(Set({ cp: m.cp, req: e.req, ek: e.ek })),
       toCheckpoint' = toCheckpoint, reqBinding' = reqBinding,
@@ -250,14 +256,14 @@ module async_injection_and_halt {
   // 提交效应请求至网关：新请求受理入队并挂起检查点；崩溃重投命中 Duplicate 幂等去重；处理器未注册返回 Unhandled 留在 toGateway 待注册后重投。
   action hubSubmitEffect(v: VerifiedEmit): bool = all {
     v.in(toGateway),
-    not(PROG.in(progRt.halted)),
+    not(progHalted),
     val verdict =
       if (v.req.in(effGw.reqs)) EffGw::SubmitVerdict_Duplicate
       else if (not(v.ek.in(effGw.registered))) EffGw::SubmitVerdict_Unhandled
       else EffGw::SubmitVerdict_Accepted
     val accepted = (verdict == EffGw::SubmitVerdict_Accepted)
     val unhandled = (verdict == EffGw::SubmitVerdict_Unhandled)
-    val committed = v.cp.in(progRt.checkpoints.get(PROG))
+    val committed = v.cp.in(progRt.programs.get(PROG).checkpoints)
     all {
       toGateway' = if (unhandled) toGateway else toGateway.exclude(Set(v)),
       toCheckpoint' = if (not(unhandled) and not(committed)) toCheckpoint.union(Set(v.cp)) else toCheckpoint,
@@ -273,11 +279,11 @@ module async_injection_and_halt {
 
   // REQ-1
   // REQ-5
-  // 提交效应关联检查点：网关完成受理或幂等去重后将检查点持久写入 progRt.checkpoints。
+  // 提交效应关联检查点：网关完成受理或幂等去重后将检查点持久写入该程序的已推进检查点。
   action hubCommitCheckpoint(cp: ProgRt::Checkpoint): bool = all {
     cp.in(toCheckpoint),
-    not(PROG.in(progRt.halted)),
-    not(cp.in(progRt.checkpoints.get(PROG))),
+    not(progHalted),
+    not(cp.in(progRt.programs.get(PROG).checkpoints)),
     toCheckpoint' = toCheckpoint.exclude(Set(cp)),
     inflightToHub' = inflightToHub, toGateway' = toGateway, reqBinding' = reqBinding,
     hostWiresUnchanged, dispatchWiresUnchanged, queuesUnchanged,
@@ -289,8 +295,8 @@ module async_injection_and_halt {
   action hubCommitSilent(m: HostOutput): bool = all {
     m.in(inflightToHub),
     m.eff == Nil,
-    not(PROG.in(progRt.halted)),
-    not(m.cp.in(progRt.checkpoints.get(PROG))),
+    not(progHalted),
+    not(m.cp.in(progRt.programs.get(PROG).checkpoints)),
     inflightToHub' = inflightToHub.exclude(Set(m)),
     toGateway' = toGateway, toCheckpoint' = toCheckpoint, reqBinding' = reqBinding,
     hostWiresUnchanged, dispatchWiresUnchanged, queuesUnchanged,
@@ -301,7 +307,7 @@ module async_injection_and_halt {
   // 丢弃已停机或已落点过时在途产出：程序停机后或无效应检查点已落盘时由边界清理跨进程迟到产出。
   action hubDropHaltedOutput(m: HostOutput): bool = all {
     m.in(inflightToHub),
-    PROG.in(progRt.halted) or (m.eff == Nil and m.cp.in(progRt.checkpoints.get(PROG))),
+    progHalted or (m.eff == Nil and m.cp.in(progRt.programs.get(PROG).checkpoints)),
     inflightToHub' = inflightToHub.exclude(Set(m)),
     toGateway' = toGateway, toCheckpoint' = toCheckpoint, reqBinding' = reqBinding,
     hostWiresUnchanged, dispatchWiresUnchanged, queuesUnchanged,
@@ -317,11 +323,11 @@ module async_injection_and_halt {
     val b = reqBinding.get(req)
     all {
       b.ek.in(Set(EK_EXPIRE, EK_RETURN_TO_AGENT)),
-      not(PROG.in(progRt.halted)),
-      b.cp.in(progRt.checkpoints.get(PROG)),
+      not(progHalted),
+      b.cp.in(progRt.programs.get(PROG).checkpoints),
       val nextCp = if (b.ek == EK_EXPIRE) TIMER_DONE_CP.get(req) else AI_DONE_CP.get(req)
       all {
-        not(nextCp.in(progRt.checkpoints.get(PROG))),
+        not(nextCp.in(progRt.programs.get(PROG).checkpoints)),
         not(req.in(respSentEpoch.keys())) or respSentEpoch.get(req) < hostEpoch,
         respSentEpoch' = respSentEpoch.put(req, hostEpoch),
         triggerSentEpoch' = triggerSentEpoch,
@@ -346,8 +352,8 @@ module async_injection_and_halt {
   // REQ-1
   // 运行中停机程序：将程序置为 halted 并同步清退 toGateway 与 toCheckpoint，跨进程在途产出交由边界丢弃。
   action hubHaltProgram: bool = all {
-    PROG.in(progRt.effectsOf.keys()),
-    not(PROG.in(progRt.halted)),
+    PROG.in(progRt.programs.keys()),
+    not(progHalted),
     toGateway' = Set(),
     toCheckpoint' = Set(),
     inflightToHub' = inflightToHub, reqBinding' = reqBinding,
@@ -477,7 +483,7 @@ module async_injection_and_halt {
       hubCompleteWriteIntent(tradeReq, reqOut),
       clockInjectExpire(timerReq),
       aiInjectReply(aiReq, reqOut),
-      all { roll == 10, PROG.in(progRt.effectsOf.keys()), hubHaltProgram },
+      all { roll == 10, PROG.in(progRt.programs.keys()), hubHaltProgram },
       all { roll <= 2, hostEpoch < 2, crashHost },
     }
   }
@@ -489,18 +495,18 @@ module async_injection_and_halt {
   val validRegisteredEffectsAndCleanHalt =
     reqBinding.keys() == effGw.reqs and
     effGw.reqs.forall(r =>
-      PROG.in(progRt.effectsOf.keys()) and
-      reqBinding.get(r).ek.in(progRt.effectsOf.get(PROG)) and
+      PROG.in(progRt.programs.keys()) and
+      reqBinding.get(r).ek.in(progRt.programs.get(PROG).effects) and
       reqBinding.get(r).ek.in(effGw.registered) and
-      (PROG.in(progRt.halted) or
-       reqBinding.get(r).cp.in(progRt.checkpoints.get(PROG)) or
+      (progHalted or
+       reqBinding.get(r).cp.in(progRt.programs.get(PROG).checkpoints) or
        reqBinding.get(r).cp.in(toCheckpoint))
     ) and
     toCheckpoint.forall(cp =>
       effGw.reqs.exists(r => r.in(reqBinding.keys()) and reqBinding.get(r).cp == cp)
     ) and
-    (PROG.in(progRt.checkpoints.keys()) implies
-      progRt.checkpoints.get(PROG).forall(cp =>
+    (PROG.in(progRt.programs.keys()) implies
+      progRt.programs.get(PROG).checkpoints.forall(cp =>
         effGw.reqs.exists(r => r.in(reqBinding.keys()) and reqBinding.get(r).cp == cp) or
         effGw.responses.keys().exists(r =>
           r.in(reqBinding.keys()) and
@@ -509,7 +515,7 @@ module async_injection_and_halt {
            (reqBinding.get(r).ek == EK_RETURN_TO_AGENT and AI_DONE_CP.get(r) == cp))
         )
       )) and
-    (PROG.in(progRt.halted) implies (
+    (progHalted implies (
       toGateway == Set() and
       toCheckpoint == Set() and
       match lastCall {
@@ -548,8 +554,8 @@ module async_injection_and_halt {
     val timerReq = TIMER_REQ.get(t)
     val aiReq = AI_REQ_AFTER.get(timerReq)
     val writeReq = WRITE_REQ_AFTER.get(aiReq)
-    PROG.in(progRt.checkpoints.keys()) and
-    AI_DONE_CP.get(aiReq).in(progRt.checkpoints.get(PROG)) and
+    PROG.in(progRt.programs.keys()) and
+    AI_DONE_CP.get(aiReq).in(progRt.programs.get(PROG).checkpoints) and
     timerReq.in(effGw.responses.keys()) and
     effGw.responses.get(timerReq) == EffGw::ReqOutcome_Completed and
     aiReq.in(effGw.responses.keys()) and
@@ -568,8 +574,8 @@ module async_injection_and_halt {
     aiReq.in(effGw.responses.keys()) and
     effGw.responses.get(aiReq) == EffGw::ReqOutcome_Rejected and
     not(writeReq.in(effGw.reqs)) and
-    PROG.in(progRt.checkpoints.keys()) and
-    AI_DONE_CP.get(aiReq).in(progRt.checkpoints.get(PROG)) and
+    PROG.in(progRt.programs.keys()) and
+    AI_DONE_CP.get(aiReq).in(progRt.programs.get(PROG).checkpoints) and
     lastCall == uta_hub_programRuntime(ProgRt::advanceCheckpoint({ p: PROG, nextCp: AI_DONE_CP.get(aiReq) }))
   )
   pure val maxSteps_witnessAiRejectionCommitsSilently = 45
@@ -588,7 +594,7 @@ module async_injection_and_halt {
                 v.req == a.req and
                 v.ek == a.ek and
                 not(v.cp.in(toCheckpoint)) and
-                not(v.cp.in(progRt.checkpoints.get(PROG)))
+                not(v.cp.in(progRt.programs.get(PROG).checkpoints))
               )
           | _ => false
         }
@@ -614,11 +620,11 @@ module async_injection_and_halt {
   // REQ-1
   // 运行中存在非空待落点队列与在途产出时停机：调用 haltProgram 瞬间主动清退非空 toCheckpoint（存在已入网请求其检查点未落盘且 toCheckpoint 清零），保留历史已提交检查点与已入网效应，跨进程在途产出留待边界丢弃。
   val witnessProgramHaltsCleanly =
-    PROG.in(progRt.halted) and
+    progHalted and
     lastCall == uta_hub_programRuntime(ProgRt::haltProgram({ p: PROG })) and
-    PROG.in(progRt.checkpoints.keys()) and
-    progRt.checkpoints.get(PROG) != Set() and
-    effGw.reqs.exists(r => not(reqBinding.get(r).cp.in(progRt.checkpoints.get(PROG)))) and
+    PROG.in(progRt.programs.keys()) and
+    progRt.programs.get(PROG).checkpoints != Set() and
+    effGw.reqs.exists(r => not(reqBinding.get(r).cp.in(progRt.programs.get(PROG).checkpoints))) and
     inflightToHub != Set() and
     toGateway == Set() and
     toCheckpoint == Set()
@@ -628,7 +634,7 @@ module async_injection_and_halt {
   // 停机后中枢边界丢弃跨进程迟到在途产出：无崩溃前提下程序停机后曾有在途产出，经 hubDropHaltedOutput 清理至 inflightToHub 为空，同时历史已入网效应完整保留。
   val witnessLateOutputDroppedAfterHalt =
     hostEpoch == 0 and
-    PROG.in(progRt.halted) and
+    progHalted and
     lastCall == NoCall and
     inflightToHub == Set() and
     toGateway == Set() and

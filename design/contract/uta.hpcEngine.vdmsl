@@ -38,57 +38,50 @@ types
     expr : CombExpr
     root : nat
     env  : CompileEnv;
+  -- 零拷贝列式段池
+  Pool ::
+    layout    : LayoutFingerprint -- 握手布局指纹
+    ringSlots : nat1              -- 环形保留槽数量
+    published : nat;              -- 已发布段数，亦即最新段序号
 
--- 已注册零拷贝列式段池的布局指纹、环形槽容量、最新段头序号与已装载纯观察指标集合。
+-- 已注册的零拷贝列式段池与已装载的纯观察指标集合。
 state Engine of
-  layoutOf    : map uta_hub_integrationRegistry`StreamKey to LayoutFingerprint
-  ringSlotsOf : map uta_hub_integrationRegistry`StreamKey to nat1
-  headSeg     : map uta_hub_integrationRegistry`StreamKey to nat1
-  indicators  : set of IndicatorId
-inv mk_Engine(lo, rs, hs, -) ==
-  dom lo = dom rs and
-  dom hs subset dom lo
-init s == s = mk_Engine({|->}, {|->}, {|->}, {})
+  pools      : map uta_hub_integrationRegistry`StreamKey to Pool
+  indicators : set of IndicatorId
+init s == s = mk_Engine({|->}, {})
 end
 
 operations
   -- REQ-1
   -- REQ-3
   registerPooledStream(sk : uta_hub_integrationRegistry`StreamKey, schema : StreamSchema, spec : SegmentSpec) r : PoolCheck
-  ext wr layoutOf, ringSlotsOf
-  pre sk not in set dom layoutOf
+  ext wr pools
+  pre sk not in set dom pools
   post let ck = checkPoolSpec(spec, schema) in
          (ck = <PoolEligible> and
           r = <PoolEligible> and
-          layoutOf = layoutOf~ munion {sk |-> deriveLayoutFingerprint(spec)} and
-          ringSlotsOf = ringSlotsOf~ munion {sk |-> spec.ringSlots}) or
+          pools = pools~ munion {sk |-> mk_Pool(deriveLayoutFingerprint(spec), spec.ringSlots, 0)}) or
          (ck <> <PoolEligible> and
           r = ck and
-          layoutOf = layoutOf~ and
-          ringSlotsOf = ringSlotsOf~);
+          pools = pools~);
 
   -- REQ-3
   publishSegment(sk : uta_hub_integrationRegistry`StreamKey, segSeq : nat1)
-  ext rd layoutOf
-      wr headSeg
-  pre sk in set dom layoutOf and
-      ((sk not in set dom headSeg and segSeq = 1) or
-       (sk in set dom headSeg and segSeq = headSeg(sk) + 1))
-  post headSeg = headSeg~ ++ {sk |-> segSeq};
+  ext wr pools
+  pre sk in set dom pools and
+      segSeq = pools(sk).published + 1
+  post pools = pools~ ++ {sk |-> mu(pools~(sk), published |-> segSeq)};
 
   -- REQ-1
   -- REQ-3
   borrowSegment(sk : uta_hub_integrationRegistry`StreamKey, expectedLayout : LayoutFingerprint, segSeq : nat1) r : BorrowVerdict
-  ext rd layoutOf, ringSlotsOf, headSeg
-  pre sk in set dom layoutOf
-  post (sk in set dom layoutOf and expectedLayout <> layoutOf(sk) =>
-         r = <LayoutMismatch>) and
-       (sk in set dom layoutOf and expectedLayout = layoutOf(sk) and
-        (sk not in set dom headSeg or not inRingWindow(headSeg(sk), ringSlotsOf(sk), segSeq)) =>
-         r = <BeyondRetention>) and
-       (sk in set dom layoutOf and expectedLayout = layoutOf(sk) and
-        sk in set dom headSeg and inRingWindow(headSeg(sk), ringSlotsOf(sk), segSeq) =>
-         r = <Borrowed>);
+  ext rd pools
+  pre sk in set dom pools
+  post r = (if expectedLayout <> pools(sk).layout
+            then <LayoutMismatch>
+            elseif inRingWindow(pools(sk).published, pools(sk).ringSlots, segSeq)
+            then <Borrowed>
+            else <BeyondRetention>);
 
   -- REQ-1
   -- REQ-3
