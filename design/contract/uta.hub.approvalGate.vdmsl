@@ -1,4 +1,4 @@
--- @title: Approval Gate
+-- 执行断点与放行门契约模块：仅提供写意图进入外部写边界前的执行断点（版本修订、观察依据与信封草稿绑定、接收外部系统裁决并锁死放行草稿一致），不实现外部审批系统本身；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-2
 module uta_hub_approvalGate
@@ -11,14 +11,10 @@ imports
     types EnvelopeDraft renamed EnvelopeDraft
 exports
   types
-    TicketId; struct Ruling; struct CloseReason; struct DecideVerdict;
-    struct OpenStage; struct Ticket
-  functions
-    isOpen : Ticket -> bool;
-    releasedAttempts : Ticket -> set of uta_hub_writeBoundary`AttemptId
+    TicketId; struct Ruling; struct CloseReason; struct DecideVerdict
   operations
-    draftTicket : TicketId * (set1 of uta_observationStore`PosId) * EnvelopeDraft ==> ();
-    reviseTicket : TicketId * (set1 of uta_observationStore`PosId) * EnvelopeDraft ==> ();
+    draftTicket : TicketId * (set of uta_observationStore`PosId) * EnvelopeDraft ==> ();
+    reviseTicket : TicketId * (set of uta_observationStore`PosId) * EnvelopeDraft ==> ();
     submitTicket : TicketId ==> ();
     decideTicket : TicketId * nat1 * Ruling ==> DecideVerdict;
     recordRelease : TicketId * uta_hub_writeBoundary`AttemptId * EnvelopeDraft ==> ();
@@ -27,105 +23,133 @@ definitions
 types
   TicketId = token;
   Ruling = <Approved> | <Rejected>;
-  CloseReason = <Withdrawn> | <Expired> | <Unsupported> | <BasisLost>;
+  -- 单据关闭原因：Withdrawn=提交方主动撤回，DecisionRejected=外部裁决拒绝，Expired=等待超时作废，Unsupported=上游在线不支持，BasisLost=观察依据失效，Released=已放行进入写边界
+  CloseReason = <Withdrawn> | <DecisionRejected> | <Expired> | <Unsupported> | <BasisLost> | <Released>;
+  -- 裁决回传判定：Recorded=版本匹配并已记账，VersionConflict=版本失配或未送审，TicketClosed=单据已关闭拒收迟到裁决
   DecideVerdict = <Recorded> | <VersionConflict> | <TicketClosed>;
 
-  OpenStage = <Drafting> | <Submitted> | <Approved>;
-  OpenTicket ::
-    ver   : nat1
-    basis : set1 of uta_observationStore`PosId
-    draft : EnvelopeDraft
-    stage : OpenStage;
-  ReleasedTicket ::
-    attempt : uta_hub_writeBoundary`AttemptId
-    basis   : set1 of uta_observationStore`PosId;
-  ClosedTicket ::
-    reason : CloseReason
-    basis  : set1 of uta_observationStore`PosId;
-  Ticket = OpenTicket | ReleasedTicket | ClosedTicket | <Declined>;
-
-functions
-  isOpen : Ticket -> bool
-  isOpen(tk) ==
-    cases tk:
-      mk_OpenTicket(-, -, -, -) -> true,
-      others                    -> false
-    end;
-
-  openIn : Ticket * (set of OpenStage) -> bool
-  openIn(tk, stages) ==
-    cases tk:
-      mk_OpenTicket(-, -, -, now) -> now in set stages,
-      others                      -> false
-    end;
-
-  releasedAttempts : Ticket -> set of uta_hub_writeBoundary`AttemptId
-  releasedAttempts(tk) ==
-    cases tk:
-      mk_ReleasedTicket(att, -) -> {att},
-      others                    -> {}
-    end;
-
+-- 执行断点单据的修订版本、观察依据、信封草稿、送审/获批版本、已放行尝试与关闭原因。
 state Tickets of
-  tickets : map TicketId to Ticket
-inv mk_Tickets(tks) ==
-  forall t1, t2 in set dom tks &
-    t1 <> t2 => releasedAttempts(tks(t1)) inter releasedAttempts(tks(t2)) = {}
-init s == s = mk_Tickets({|->})
+  latestVer       : map TicketId to nat1
+  basisOf         : map TicketId to (set of uta_observationStore`PosId)
+  envelopeOf      : map TicketId to EnvelopeDraft
+  submittedVer    : map TicketId to nat1
+  approvedVer     : map TicketId to nat1
+  releasedAttempt : map TicketId to uta_hub_writeBoundary`AttemptId
+  closedReason    : map TicketId to CloseReason
+inv mk_Tickets(lv, bo, env, sv, av, ra, cr) ==
+  dom lv = dom bo and
+  (forall t in set dom bo & bo(t) <> {}) and
+  dom env = dom lv and
+  dom sv subset dom lv and
+  (forall t in set dom sv & sv(t) = lv(t)) and
+  dom av subset dom lv and
+  (forall t in set dom av & av(t) = lv(t)) and
+  dom sv inter dom av = {} and
+  dom ra subset dom av and
+  (forall t1, t2 in set dom ra & ra(t1) = ra(t2) => t1 = t2) and
+  dom cr subset dom lv and
+  dom sv inter dom cr = {} and
+  (forall t in set dom ra & t in set dom cr and cr(t) = <Released>) and
+  (forall t in set dom cr & cr(t) = <Released> => t in set dom ra) and
+  (forall t in set dom cr & cr(t) = <DecisionRejected> => t not in set dom av)
+init s == s = mk_Tickets({|->}, {|->}, {|->}, {|->}, {|->}, {|->}, {|->})
 end
 
 operations
   -- REQ-1
   -- REQ-2
-  draftTicket(t : TicketId, basis : set1 of uta_observationStore`PosId, draft : EnvelopeDraft)
-  ext wr tickets
-  pre t not in set dom tickets
-  post tickets = tickets~ munion {t |-> mk_OpenTicket(1, basis, draft, <Drafting>)};
+  draftTicket(t : TicketId, basis : set of uta_observationStore`PosId, draft : EnvelopeDraft)
+  ext wr latestVer, basisOf, envelopeOf
+  pre t not in set dom latestVer and basis <> {}
+  post latestVer = latestVer~ munion {t |-> 1} and
+       basisOf = basisOf~ munion {t |-> basis} and
+       envelopeOf = envelopeOf~ munion {t |-> draft};
 
   -- REQ-1
   -- REQ-2
-  reviseTicket(t : TicketId, newBasis : set1 of uta_observationStore`PosId, newDraft : EnvelopeDraft)
-  ext wr tickets
-  pre t in set dom tickets and
-      openIn(tickets(t), {<Drafting>, <Submitted>})
-  post tickets = tickets~ ++ {t |-> mk_OpenTicket(tickets~(t).ver + 1, newBasis, newDraft, <Drafting>)};
+  reviseTicket(t : TicketId, newBasis : set of uta_observationStore`PosId, newDraft : EnvelopeDraft)
+  ext rd approvedVer, closedReason
+      wr latestVer, basisOf, envelopeOf, submittedVer
+  pre t in set dom latestVer and
+      t not in set dom closedReason and
+      t not in set dom approvedVer and
+      newBasis <> {}
+  post latestVer = latestVer~ ++ {t |-> latestVer~(t) + 1} and
+       basisOf = basisOf~ ++ {t |-> newBasis} and
+       envelopeOf = envelopeOf~ ++ {t |-> newDraft} and
+       submittedVer = {t} <-: submittedVer~;
 
   -- REQ-1
   submitTicket(t : TicketId)
-  ext wr tickets
-  pre t in set dom tickets and
-      openIn(tickets(t), {<Drafting>})
-  post tickets = tickets~ ++ {t |-> mu(tickets~(t), stage |-> <Submitted>)};
+  ext rd latestVer, approvedVer, closedReason
+      wr submittedVer
+  pre t in set dom latestVer and
+      t not in set dom closedReason and
+      t not in set dom submittedVer and
+      t not in set dom approvedVer
+  post t in set dom latestVer and submittedVer = submittedVer~ munion {t |-> latestVer(t)};
 
   -- REQ-1
   decideTicket(t : TicketId, expectVer : nat1, rl : Ruling) r : DecideVerdict
-  ext wr tickets
-  pre t in set dom tickets
-  post let tk = tickets~(t) in
-         if not isOpen(tk)
-         then r = <TicketClosed> and
-              tickets = tickets~
-         elseif openIn(tk, {<Submitted>}) and tk.ver = expectVer
-         then r = <Recorded> and
-              tickets = tickets~ ++ {t |-> if rl = <Approved> then mu(tk, stage |-> <Approved>) else <Declined>}
-         else r = <VersionConflict> and
-              tickets = tickets~;
+  ext rd latestVer
+      wr submittedVer, approvedVer, closedReason
+  pre t in set dom latestVer
+  post (t in set dom closedReason~ and
+        r = <TicketClosed> and
+        submittedVer = submittedVer~ and
+        approvedVer = approvedVer~ and
+        closedReason = closedReason~) or
+       (t not in set dom closedReason~ and
+        t in set dom submittedVer~ and
+        submittedVer~(t) = expectVer and
+        t not in set dom approvedVer~ and
+        rl = <Approved> and
+        r = <Recorded> and
+        submittedVer = {t} <-: submittedVer~ and
+        approvedVer = approvedVer~ munion {t |-> expectVer} and
+        closedReason = closedReason~) or
+       (t not in set dom closedReason~ and
+        t in set dom submittedVer~ and
+        submittedVer~(t) = expectVer and
+        t not in set dom approvedVer~ and
+        rl = <Rejected> and
+        r = <Recorded> and
+        submittedVer = {t} <-: submittedVer~ and
+        approvedVer = approvedVer~ and
+        closedReason = closedReason~ munion {t |-> <DecisionRejected>}) or
+       (t not in set dom closedReason~ and
+        (t not in set dom submittedVer~ or
+         submittedVer~(t) <> expectVer or
+         t in set dom approvedVer~) and
+        r = <VersionConflict> and
+        submittedVer = submittedVer~ and
+        approvedVer = approvedVer~ and
+        closedReason = closedReason~);
 
   -- REQ-1
   -- REQ-2
   recordRelease(t : TicketId, att : uta_hub_writeBoundary`AttemptId, draft : EnvelopeDraft)
-  ext wr tickets
-  pre t in set dom tickets and
-      openIn(tickets(t), {<Approved>}) and
-      tickets(t).draft = draft and
-      (forall other in set dom tickets & att not in set releasedAttempts(tickets(other)))
-  post tickets = tickets~ ++ {t |-> mk_ReleasedTicket(att, tickets~(t).basis)};
+  ext rd approvedVer, envelopeOf
+      wr releasedAttempt, closedReason
+  pre t in set dom approvedVer and
+      t not in set dom closedReason and
+      t not in set dom releasedAttempt and
+      att not in set rng releasedAttempt and
+      t in set dom envelopeOf and
+      draft = envelopeOf(t)
+  post releasedAttempt = releasedAttempt~ munion {t |-> att} and
+       closedReason = closedReason~ munion {t |-> <Released>};
 
   -- REQ-1
   closeTicket(t : TicketId, reason : CloseReason)
-  ext wr tickets
-  pre t in set dom tickets and
-      isOpen(tickets(t))
-  post tickets = tickets~ ++ {t |-> mk_ClosedTicket(reason, tickets~(t).basis)};
+  ext rd latestVer
+      wr submittedVer, closedReason
+  pre t in set dom latestVer and
+      t not in set dom closedReason and
+      reason <> <Released> and
+      reason <> <DecisionRejected>
+  post closedReason = closedReason~ munion {t |-> reason} and
+       submittedVer = {t} <-: submittedVer~;
 
 end uta_hub_approvalGate

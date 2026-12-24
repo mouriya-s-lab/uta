@@ -1,4 +1,4 @@
--- @title: Observation Store
+-- 观察日志存储契约模块：按可撤回增量纯值代数维护只读观察流的纪元锚点、正负差分血缘、依据钉住与双向闭合裁剪；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-3
 module uta_observationStore
@@ -6,24 +6,21 @@ imports
   from uta_hub_integrationRegistry
     types StreamKey,
   from retractable_delta
+    types
+      DeltaSign renamed DeltaSign
     functions
-      validRetractions : (set of token) * (map token to token) -> bool renamed validRetractions;
-      netActive : (set of token) * (map token to token) * (set of token) -> set of token renamed netActive;
-      compactionClosed : (map token to token) * (set of token) * (set of token) * (set of token) -> bool renamed compactionClosed;
-      basisSound : (set of token) * (set of token) -> bool renamed basisSound
+      validLineage[@P, @S] : (map @P to @S) * (map @P to nat) * (map @P to DeltaSign) * (map @P to @P) +> bool renamed validLineage;
+      netActive : (set of token) * (map token to DeltaSign) * (map token to token) +> set of token renamed netActive;
+      compactionClosed : (set of token) * (set of token) * (map token to token) * (set of token) +> bool renamed compactionClosed;
+      basisSound : (set of token) * (set of token) * (set of token) * (map token to DeltaSign) * (map token to token) +> bool renamed basisSound
 exports
   types
-    PosId; PinId; struct Entry; struct Retention; struct LogRecord; Lineage
-  functions
-    retractions : map PosId to LogRecord -> map PosId to PosId;
-    compactedPositions : map PosId to LogRecord -> set of PosId;
-    streamEpochs : Lineage * uta_hub_integrationRegistry`StreamKey -> set of nat;
-    activeObservations : Lineage -> set of PosId
+    PosId; PinId
   operations
     openEpoch : uta_hub_integrationRegistry`StreamKey * nat * PosId ==> ();
     appendPlus : uta_hub_integrationRegistry`StreamKey * nat * PosId ==> ();
     appendMinus : PosId * PosId ==> ();
-    pinBasis : PinId * (set1 of PosId) ==> ();
+    pinBasis : PinId * (set of PosId) ==> ();
     unpinBasis : PinId ==> ();
     compactObs : set of PosId ==> ()
 definitions
@@ -31,113 +28,70 @@ types
   PosId = token;
   PinId = token;
 
-  Anchor ::
-    stream : uta_hub_integrationRegistry`StreamKey
-    epoch  : nat;
-  Plus ::
-    stream : uta_hub_integrationRegistry`StreamKey
-    epoch  : nat;
-  Minus ::
-    target : PosId;
-  Entry = Anchor | Plus | Minus;
-  Retention = <Retained> | <Compacted>;
-  LogRecord ::
-    entry     : Entry
-    retention : Retention;
-
-  -- REQ-1
-  -- REQ-3
-  Lineage = map PosId to LogRecord
-  inv lg ==
-    validRetractions(plusPositions(lg), retractions(lg)) and
-    (forall p in set dom lg &
-       cases lg(p).entry:
-         mk_Plus(sk, ep)   -> exists q in set dom lg & lg(q).entry = mk_Anchor(sk, ep),
-         mk_Anchor(-, -)   -> forall q in set dom lg & lg(q).entry = lg(p).entry => q = p,
-         mk_Minus(-)       -> true
-       end);
-
-functions
-  -- REQ-1
-  retractions : map PosId to LogRecord -> map PosId to PosId
-  retractions(lg) ==
-    merge { cases lg(p).entry:
-              mk_Minus(old) -> {p |-> old},
-              others        -> {|->}
-            end | p in set dom lg };
-
-  plusPositions : map PosId to LogRecord -> set of PosId
-  plusPositions(lg) ==
-    { p | p in set dom lg & cases lg(p).entry: mk_Plus(-, -) -> true, others -> false end };
-
-  -- REQ-1
-  compactedPositions : map PosId to LogRecord -> set of PosId
-  compactedPositions(lg) ==
-    { p | p in set dom lg & lg(p).retention = <Compacted> };
-
-  epochsIn : Entry * uta_hub_integrationRegistry`StreamKey -> set of nat
-  epochsIn(e, sk) ==
-    cases e:
-      mk_Anchor(own, ep) -> if own = sk then {ep} else {},
-      others             -> {}
-    end;
-
-  -- REQ-3
-  streamEpochs : Lineage * uta_hub_integrationRegistry`StreamKey -> set of nat
-  streamEpochs(lg, sk) ==
-    dunion { epochsIn(lg(p).entry, sk) | p in set dom lg };
-
-  isCurrentPlus : Lineage * Entry -> bool
-  isCurrentPlus(lg, e) ==
-    cases e:
-      mk_Plus(own, ep) -> forall other in set streamEpochs(lg, own) & other <= ep,
-      others           -> false
-    end;
-
-  -- REQ-1
-  -- REQ-3
-  activeObservations : Lineage -> set of PosId
-  activeObservations(lg) ==
-    netActive({ p | p in set dom lg & isCurrentPlus(lg, lg(p).entry) }, retractions(lg), compactedPositions(lg));
-
+-- 可撤回观察日志的流与纪元归属、正负增量符号、撤回指向、活跃纪元位点、已裁剪位点及依据钉住映射。
 state Journal of
-  log  : Lineage
-  pins : map PinId to set1 of PosId
-inv mk_Journal(lg, ps) ==
-  dunion rng ps subset plusPositions(lg) and
-  compactionClosed(retractions(lg), {}, compactedPositions(lg), dunion rng ps)
-init s == s = mk_Journal({|->}, {|->})
+  streamOf     : map PosId to uta_hub_integrationRegistry`StreamKey
+  epochOf      : map PosId to nat
+  signOf       : map PosId to DeltaSign
+  supersedes   : map PosId to PosId
+  liveEpochPos : set of PosId
+  compacted    : set of PosId
+  pins         : map PinId to (set of PosId)
+inv mk_Journal(so, eo, sg, sup, live, cmp, ps) ==
+  validLineage[PosId, uta_hub_integrationRegistry`StreamKey](so, eo, sg, sup) and
+  live subset dom so and
+  cmp subset dom so and
+  live inter cmp = {} and
+  (forall p in set live, q in set dom so & so(q) = so(p) => eo(p) >= eo(q)) and
+  compactionClosed(cmp, {}, sup, dunion rng ps) and
+  (forall pid in set dom ps &
+     ps(pid) <> {} and
+     ps(pid) subset dom so and
+     ps(pid) inter cmp = {} and
+     (forall p in set ps(pid) & sg(p) = <Plus>))
+init s == s = mk_Journal({|->}, {|->}, {|->}, {|->}, {}, {}, {|->})
 end
 
 operations
   -- REQ-3
   openEpoch(sk : uta_hub_integrationRegistry`StreamKey, nextEpoch : nat, gapPos : PosId)
-  ext wr log
-  pre gapPos not in set dom log and
-      (forall e in set streamEpochs(log, sk) & e < nextEpoch)
-  post log = log~ munion {gapPos |-> mk_LogRecord(mk_Anchor(sk, nextEpoch), <Retained>)};
+  ext wr streamOf, epochOf, signOf, liveEpochPos
+  pre gapPos not in set dom streamOf and
+      (forall p in set dom streamOf & streamOf(p) = sk => epochOf(p) < nextEpoch)
+  post streamOf = streamOf~ munion {gapPos |-> sk} and
+       epochOf = epochOf~ munion {gapPos |-> nextEpoch} and
+       signOf = signOf~ munion {gapPos |-> <Plus>} and
+       liveEpochPos = {p | p in set liveEpochPos~ & streamOf~(p) <> sk};
 
   -- REQ-3
   appendPlus(sk : uta_hub_integrationRegistry`StreamKey, epoch : nat, pos : PosId)
-  ext wr log
-  pre pos not in set dom log and
-      epoch in set streamEpochs(log, sk) and
-      (forall e in set streamEpochs(log, sk) & e <= epoch)
-  post log = log~ munion {pos |-> mk_LogRecord(mk_Plus(sk, epoch), <Retained>)};
+  ext wr streamOf, epochOf, signOf, liveEpochPos
+  pre pos not in set dom streamOf and
+      (exists p in set dom streamOf & streamOf(p) = sk and epochOf(p) = epoch) and
+      (forall p in set dom streamOf & streamOf(p) = sk => epochOf(p) <= epoch)
+  post streamOf = streamOf~ munion {pos |-> sk} and
+       epochOf = epochOf~ munion {pos |-> epoch} and
+       signOf = signOf~ munion {pos |-> <Plus>} and
+       liveEpochPos = liveEpochPos~ union {pos};
 
   -- REQ-1
   appendMinus(oldPos : PosId, minusPos : PosId)
-  ext wr log
-  pre minusPos not in set dom log and
-      oldPos in set activeObservations(log)
-  post log = log~ munion {minusPos |-> mk_LogRecord(mk_Minus(oldPos), <Retained>)};
+  ext rd compacted
+      wr streamOf, epochOf, signOf, supersedes, liveEpochPos
+  pre minusPos not in set dom streamOf and
+      oldPos in set (netActive(liveEpochPos, signOf, supersedes) \ compacted)
+  post streamOf = streamOf~ munion {minusPos |-> streamOf~(oldPos)} and
+       epochOf = epochOf~ munion {minusPos |-> epochOf~(oldPos)} and
+       signOf = signOf~ munion {minusPos |-> <Minus>} and
+       supersedes = supersedes~ munion {minusPos |-> oldPos} and
+       liveEpochPos = liveEpochPos~ union {minusPos};
 
   -- REQ-1
-  pinBasis(pid : PinId, basis : set1 of PosId)
-  ext rd log
+  pinBasis(pid : PinId, basis : set of PosId)
+  ext rd liveEpochPos, compacted, signOf, supersedes
       wr pins
   pre pid not in set dom pins and
-      basisSound(activeObservations(log), basis)
+      basisSound(basis, liveEpochPos, compacted, signOf, supersedes)
   post pins = pins~ munion {pid |-> basis};
 
   unpinBasis(pid : PinId)
@@ -146,10 +100,11 @@ operations
 
   -- REQ-1
   compactObs(targets : set of PosId)
-  ext rd pins
-      wr log
-  pre targets subset dom log and
-      compactionClosed(retractions(log), compactedPositions(log), targets, dunion rng pins)
-  post log = log~ ++ {p |-> mu(log~(p), retention |-> <Compacted>) | p in set targets};
+  ext rd streamOf, supersedes, pins
+      wr liveEpochPos, compacted
+  pre targets subset dom streamOf and
+      compactionClosed(targets, compacted, supersedes, dunion rng pins)
+  post compacted = compacted~ union targets and
+       liveEpochPos = liveEpochPos~ \ targets;
 
 end uta_observationStore

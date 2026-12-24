@@ -1,4 +1,4 @@
--- @title: Subscription Dispatcher
+-- 事件订阅调度契约模块：维护持久订阅的流绑定、消费游标与缺口阻断集合，依据观察日志真实已裁剪位点判定投递或触发 DeliveryGap；端口间先后由 design/behavior 持有。
 -- REQ-3
 -- REQ-4
 module uta_hub_subscriptionDispatcher
@@ -16,25 +16,30 @@ exports
     ackGap : SubId * uta_observationStore`PosId ==> ()
 definitions
 types
+  -- 持久订阅标识
   SubId = token;
+  -- 分发结果：Delivered=已推进游标投递，DeliveryGap=目标位点落后保留期并阻断订阅
   GapSignal = <Delivered> | <DeliveryGap>;
 
+-- 持久订阅的流绑定、最近消费游标及因落后保留期被阻断的订阅集合。
 state Dispatch of
-  subStream    : map SubId to uta_hub_integrationRegistry`StreamKey
-  cursor       : map SubId to uta_observationStore`PosId
-  blockedByGap : set of SubId
+  subStream    : map SubId to uta_hub_integrationRegistry`StreamKey -- 订阅绑定的只读观察流
+  cursor       : map SubId to uta_observationStore`PosId          -- 订阅已推进的最新观察位点
+  blockedByGap : set of SubId                                     -- 因缺口阻断等待显式确认的订阅集合
 inv mk_Dispatch(ss, cur, blk) ==
   dom cur subset dom ss and blk subset dom ss
 init s == s = mk_Dispatch({|->}, {|->}, {})
 end
 
 operations
+  -- 注册新持久订阅并绑定唯一只读观察流
   -- REQ-4
   subscribe(sub : SubId, sk : uta_hub_integrationRegistry`StreamKey)
   ext wr subStream
   pre sub not in set dom subStream
   post subStream = subStream~ munion {sub |-> sk};
 
+  -- 按真实已裁剪位点集 compacted 判定分发：pos 已被裁剪则触发 DeliveryGap 阻断订阅，否则推进游标至 pos
   -- REQ-3
   -- REQ-4
   deliverOrGap(sub : SubId, pos : uta_observationStore`PosId, compacted : set of uta_observationStore`PosId) r : GapSignal
@@ -50,6 +55,7 @@ operations
           blockedByGap = blockedByGap~ and
           cursor = cursor~ ++ {sub |-> pos});
 
+  -- 显式确认缺口：解除订阅的 DeliveryGap 阻断并将消费游标重置到恢复位点
   -- REQ-3
   ackGap(sub : SubId, resumePos : uta_observationStore`PosId)
   ext rd subStream

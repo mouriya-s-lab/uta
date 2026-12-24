@@ -1,4 +1,4 @@
--- @title: Program Runtime
+-- 盯盘程序协调契约模块：以组合子五折静态校验装载程序规格并派生流绑定与效应集，门禁流订阅、效应发出、检查点推进与停机；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-3
 -- REQ-5
@@ -20,7 +20,7 @@ imports
       foldRequiredSlots : ValidCombDag * nat -> set of nat renamed foldRequiredSlots
 exports
   types
-    ProgramId; Checkpoint; struct ProgramSpec; struct ProgramStatus; struct Program
+    ProgramId; Checkpoint; struct ProgramSpec
   operations
     loadProgram : ProgramId * ProgramSpec ==> FoldVerdict;
     authorizeSubscription : ProgramId * uta_hub_integrationRegistry`StreamKey ==> ();
@@ -31,24 +31,24 @@ definitions
 types
   ProgramId = token;
   Checkpoint = token;
-  -- REQ-1
-  -- REQ-3
+  -- 程序装载规格：输入槽位到只读流绑定、组合子图、根节点与静态编译环境
   ProgramSpec ::
     bindings : map nat to uta_hub_integrationRegistry`StreamKey
     expr     : CombExpr
     root     : nat
-    env      : CompileEnv
-  inv spec == dom spec.env.slotSchemas subset dom spec.bindings;
-  ProgramStatus = <Running> | <Halted>;
-  Program ::
-    streams     : set of uta_hub_integrationRegistry`StreamKey
-    effects     : set of EffectTag
-    checkpoints : set of Checkpoint
-    status      : ProgramStatus;
+    env      : CompileEnv;
 
+-- 已装载盯盘程序的授权观察流、声明效应集合、已推进检查点及已停机程序集合。
 state Programs of
-  programs : map ProgramId to Program
-init s == s = mk_Programs({|->})
+  streamsOf   : map ProgramId to (set of uta_hub_integrationRegistry`StreamKey)
+  effectsOf   : map ProgramId to (set of EffectTag)
+  checkpoints : map ProgramId to (set of Checkpoint)
+  halted      : set of ProgramId
+inv mk_Programs(sts, effs, cps, hlt) ==
+  dom sts = dom effs and
+  dom cps = dom effs and
+  hlt subset dom effs
+init s == s = mk_Programs({|->}, {|->}, {|->}, {})
 end
 
 operations
@@ -56,50 +56,55 @@ operations
   -- REQ-3
   -- REQ-5
   loadProgram(p : ProgramId, spec : ProgramSpec) r : FoldVerdict
-  ext wr programs
-  pre p not in set dom programs
+  ext wr streamsOf, effectsOf, checkpoints
+  pre p not in set dom effectsOf and
+      dom spec.env.slotSchemas subset dom spec.bindings
   post let v = runFiveFolds(spec.expr, spec.root, spec.env) in
          if v = <FoldPassed>
          then r = <FoldPassed> and
-              programs = programs~ munion {p |-> mk_Program(
-                rng (foldRequiredSlots(spec.expr, spec.root) <: spec.bindings),
-                foldDeclaredEffects(spec.expr, spec.root),
-                {},
-                <Running>)}
+              streamsOf = streamsOf~ munion {p |-> rng (foldRequiredSlots(spec.expr, spec.root) <: spec.bindings)} and
+              effectsOf = effectsOf~ munion {p |-> foldDeclaredEffects(spec.expr, spec.root)} and
+              checkpoints = checkpoints~ munion {p |-> {}}
          else r = v and
-              programs = programs~;
+              streamsOf = streamsOf~ and
+              effectsOf = effectsOf~ and
+              checkpoints = checkpoints~;
 
   -- REQ-1
   -- REQ-3
   authorizeSubscription(p : ProgramId, sk : uta_hub_integrationRegistry`StreamKey)
-  ext rd programs
-  pre p in set dom programs and
-      programs(p).status = <Running> and
-      sk in set programs(p).streams
+  ext rd streamsOf, halted
+  pre p in set dom streamsOf and
+      p not in set halted and
+      sk in set streamsOf(p)
   post true;
 
   -- REQ-1
   -- REQ-5
   advanceCheckpoint(p : ProgramId, nextCp : Checkpoint)
-  ext wr programs
-  pre p in set dom programs and
-      programs(p).status = <Running> and
-      nextCp not in set programs(p).checkpoints
-  post programs = programs~ ++ {p |-> mu(programs~(p), checkpoints |-> programs~(p).checkpoints union {nextCp})};
+  ext rd effectsOf, halted
+      wr checkpoints
+  pre p in set dom effectsOf and
+      p not in set halted and
+      p in set dom checkpoints and
+      nextCp not in set checkpoints(p)
+  post p in set dom checkpoints~ and
+       checkpoints = checkpoints~ ++ {p |-> (checkpoints~(p) union {nextCp})};
 
   -- REQ-1
   -- REQ-5
   emitEffect(p : ProgramId, ek : EffectTag)
-  ext rd programs
-  pre p in set dom programs and
-      programs(p).status = <Running> and
-      ek in set programs(p).effects
+  ext rd effectsOf, halted
+  pre p in set dom effectsOf and
+      p not in set halted and
+      ek in set effectsOf(p)
   post true;
 
   -- REQ-1
   haltProgram(p : ProgramId)
-  ext wr programs
-  pre p in set dom programs
-  post programs = programs~ ++ {p |-> mu(programs~(p), status |-> <Halted>)};
+  ext rd effectsOf
+      wr halted
+  pre p in set dom effectsOf
+  post halted = halted~ union {p};
 
 end uta_hub_programRuntime

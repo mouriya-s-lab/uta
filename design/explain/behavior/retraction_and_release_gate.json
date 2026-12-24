@@ -4,179 +4,176 @@
   "module": "retraction_and_release_gate",
   "items": {
     "action:abortAdmitUnsupported": {
-      "version": "sha256:d89392a8ef6a6913",
-      "title": "准入前因不支持中止",
-      "summary": "待准入的单据遇到上游在线声明不支持时撤下，改列待按不支持关单。",
-      "description": "待准入项的单据仍已批准、而上游在线明确声明不支持时，中枢撤下该项，把钉住凭据转入待解除，并把单据列为待按不支持关单；这一步不改任何业务模块的数据。单纯断线或能力未知不走这一步。（REQ-2）",
-      "section": "中枢放行核查与钉住依据"
+      "version": "sha256:cd35e0e33b2a77f6",
+      "title": "准入前上游不支持中止",
+      "summary": "已钉住待准入单据若遇上游在线声明不支持，移出准入线并同步转入解钉与不支持关单。",
+      "description": "当处于已钉住待准入线的单据尚未准入写边界时，若上游在线能力已切换为明确不支持，中枢立即将其撤出准入线、安排释放观察依据钉住并送入不支持待关单线。",
+      "section": "放行门核查、钉住与准入收束"
     },
     "action:abortReleaseBasisLost": {
-      "version": "sha256:8ca03e0a8f36e2ec",
-      "title": "准入后中止写尝试",
-      "summary": "记放行前依据失效或能力不再可用时，把写尝试记为未发出并让出泳道。",
-      "description": "对待记放行项，只要依据失效，或写能力不是可用，中枢就中止：该写尝试记为“未发出”让出泳道，移出待记放行，钉住凭据转入待解除。能力不可用时单据列为待重连，不支持时列为待按不支持关单。这一步不关闭单据。（REQ-1、REQ-2）",
-      "section": "中枢放行核查与钉住依据"
+      "version": "sha256:68f43b50f8f7b0b1",
+      "title": "准入后依据失效或能力变化中止",
+      "summary": "已准入但未记放行前若依据失效或上游能力不再为可用（含瞬断/未知/不支持），立即失效未越障尝试为未发出释放车道并安排解钉。",
+      "description": "针对已获写边界准入但尚未正式记录放行的单据，若在此窗口内观察依据不再健全或上游能力转为瞬断、未知或不支持，中枢立即调用 expireUnbarriered 将未越障尝试诚实收束为未发出以防车道死锁、归还钉住凭据，并按需转入重连暂挂或不支持待关单线。",
+      "section": "放行门核查、钉住与准入收束"
     },
     "action:admitWriteAttempt": {
-      "version": "sha256:cf4657c17d458df7",
-      "title": "申请外部写准入",
-      "summary": "复核依据和能力后为单据申请泳道，准入则待记放行，泳道被占则退回钉住凭据。",
-      "description": "对待准入项，单据仍已批准、依据有效、能力可用且写尝试编号未用过时，中枢向写边界申请泳道。泳道里没有占道的写尝试则“已准入”：新增一条正常写尝试，单据带着钉住凭据、写尝试和草稿进入待记放行；否则“泳道占用受阻”：不新增写尝试，钉住凭据转入待解除，单据仍为已批准，要重新核查能力才能再走。（REQ-1、REQ-2）",
-      "section": "中枢放行核查与钉住依据"
+      "version": "sha256:63755aa7c4f49040",
+      "title": "外部写边界准入",
+      "summary": "复核依据与能力后向写边界申请车道准入，成功携原草稿进入待记放行线，拥堵则转入解钉。",
+      "description": "中枢从待准入线取出单据、钉住凭据与获批信封草稿，确认依据与能力依旧满足要求后调用外部写边界普通写准入端口：车道空闲则携带原草稿与尝试编号进入待记放行线；车道拥堵则归还钉住凭据并保留单据待后续重放。",
+      "section": "放行门核查、钉住与准入收束"
     },
     "action:appendObservation": {
-      "version": "sha256:19a6aa2f6c68cc14",
-      "title": "追加正向观察",
-      "summary": "在当前纪元写入一条新的正向观察。",
-      "description": "上游在线、观察流已经开启过纪元、位点未被使用时，写入一条属于当前纪元的正向观察，之后可以作为起草或修订单据的依据。（REQ-3）",
-      "section": "上游会话与观察"
+      "version": "sha256:231f780c2b758833",
+      "title": "追加正向观察增量",
+      "summary": "在当前观察纪元内追加新的正向观察位点进入活跃观察集合。",
+      "description": "上游接入点向已开启纪元的观察流写入一条新的正向观察记录，为后续起草或修订写意图单据提供净有效观察依据。",
+      "section": "上游接入与观察流变更"
     },
     "action:checkReleaseCap": {
-      "version": "sha256:efd420c0f5dcf687",
-      "title": "核查上游写能力",
-      "summary": "对已批准且依据有效的单据查询写能力，按结果列入相应待办。",
-      "description": "只查已批准、依据有效、且不在待准入或待记放行中的单据。结果可用则列为待钉住；不可用则列为待重连；不支持则列为待按不支持关单；未知则三项都不列，单据保持已批准，以后可再查。每次只保留与本次结果对应的那一项。已列待钉住且能力仍可用时不重查；已列待重连的要等上游重新在线；已列待按不支持关单且仍不支持时不重查。（REQ-2）",
-      "section": "中枢放行核查与钉住依据"
+      "version": "sha256:91f0528f8bbc0301",
+      "title": "核查上游在线写能力",
+      "summary": "在单据依据健全时查询上游写能力：可用入待钉住，不支持入待关单，瞬断暂挂，未知挂起。",
+      "description": "中枢放行门为已批准、未关闭且依据仍健全的单据查询上游在线能力：能力可用则转入待钉住线；上游在线明确不支持则转入待关单线；上游瞬断不可用则记入暂挂等待重连；能力未知则保持挂起等待明确声明。",
+      "section": "放行门核查、钉住与准入收束"
     },
     "action:closeBasisLost": {
-      "version": "sha256:cb9574462f938f2b",
-      "title": "依据失效关单",
-      "summary": "依据失效的已批准单据以“依据失效”关闭。",
-      "description": "单据已批准、依据失效、且不在待记放行中时，以“依据失效”关闭；同时从待重连、待按不支持关单、待钉住和待准入中撤下，原待准入项的钉住凭据转入待解除。起草中或待裁决的单据不走这一步。（REQ-1）",
-      "section": "中枢放行核查与钉住依据"
+      "version": "sha256:5da510d450ee9ca8",
+      "title": "依据失效关闭单据",
+      "summary": "已批准单据因观察依据被负差分撤回、换代或裁剪而失效时，以依据失效原因优雅关闭。",
+      "description": "当已批准且未进入待记放行状态的单据其观察依据不再健全时，中枢清理其暂挂、待钉住与待准入残留并安排解钉，随后在审批门中以依据失效关闭单据，防止失效单据被继续放行。",
+      "section": "放行门核查、钉住与准入收束"
     },
     "action:closeUnsupported": {
-      "version": "sha256:d49b3c5ae58455f7",
-      "title": "按不支持关单",
-      "summary": "上游仍在线声明不支持时，关闭待按不支持关单的单据。",
-      "description": "单据列在待按不支持关单、仍已批准、且上游此刻仍在线声明不支持时，以“上游能力不支持”关闭并移出清单。（REQ-2）",
-      "section": "中枢放行核查与钉住依据"
+      "version": "sha256:2b28bcf34d0a1113",
+      "title": "在线能力不支持关闭单据",
+      "summary": "消费不支持待关单线上的单据，并在临门复核上游仍在线声明不支持后正式关闭单据。",
+      "description": "中枢消费仅在在线明确收到 Unsupported 后进入的不支持待关单线，并在关单前再次核实上游当前在线能力仍为 Unsupported，随后在审批门将该单据正式关闭为 Unsupported。",
+      "section": "放行门核查、钉住与准入收束"
     },
     "action:closeUpstreamSession": {
-      "version": "sha256:f5e4472d083ede3f",
-      "title": "上游断线",
-      "summary": "关闭在线的上游会话，之后查询写能力得到“不可用”。",
-      "description": "会话在线时才能关闭；上游从在线登记中移除。观察日志、单据和写边界的数据都不变，已经列入各项待办的单据也原样保留。（REQ-2）",
-      "section": "上游会话与观察"
+      "version": "sha256:db461083e3d50de4",
+      "title": "上游会话瞬断",
+      "summary": "关闭当前在线的上游会话，使后续在线写能力查询返回不可用。",
+      "description": "模拟上游网络或通道瞬断：从接入注册表的在线集合中移除该上游，检验中枢在能力变为不可用时仅暂挂单据而不误关单。",
+      "section": "上游接入与观察流变更"
     },
     "action:compactUnpinned": {
-      "version": "sha256:382b471c96d7765f",
-      "title": "裁剪未钉住记录",
-      "summary": "把一条记录连同与它成撤回关系的记录一起标为已裁剪。",
-      "description": "裁剪器选一条日志记录，把它和与它成撤回关系的记录中尚未裁剪的部分一起标为已裁剪。条件是至少有一条要裁、这些记录没有被钉住，且裁剪后撤回记录与被撤回观察要么都已裁剪、要么都保留。内容仍在日志里；仍净有效但没钉住的观察也可能被裁掉，依赖它的单据依据随之失效。（REQ-1）",
-      "section": "日志裁剪"
+      "version": "sha256:23e91d91b146b2c1",
+      "title": "双向闭合裁剪未钉住观察",
+      "summary": "日志裁剪器按双向闭合规则裁剪未被钉住的观察位点，撤回对正负位点仅在均未钉住时成对裁剪。",
+      "description": "日志裁剪器计算目标位点及其正负替代关系组成的最小闭合集合，确认整个集合与当前任意钉住凭据均不相交且满足双向闭合后，调用观察日志裁剪端口批量回收。",
+      "section": "并发保留期日志裁剪"
     },
     "action:finalizeRelease": {
-      "version": "sha256:3f77d5587bb5461c",
-      "title": "记下放行",
-      "summary": "最后复核依据、草稿和能力无误后把单据记为已放行。",
-      "description": "对待记放行项，单据仍已批准、依据有效、信封草稿与单据当前草稿一致、能力仍可用时，中枢记下放行：单据变为已放行，记住所用写尝试和依据；该项移出待记放行，钉住凭据转入待解除。（REQ-1、REQ-2）",
-      "section": "中枢放行核查与钉住依据"
+      "version": "sha256:b63312247849fc3c",
+      "title": "记录正式放行结果",
+      "summary": "最终复核依据健全、能力可用与信封草稿完全一致后记录放行，并将钉住凭据转入解钉线。",
+      "description": "中枢消费待记放行线上的凭据，在最终一刻再次确认观察依据未被撤回或换代、上游写能力仍为可用且草稿与获批版本丝毫不差，随后调用审批门记录放行端口落定不可逆放行记录并安排解除依据钉住。",
+      "section": "放行门核查、钉住与准入收束"
     },
     "action:hubExpireTicket": {
-      "version": "sha256:187a179d53a74dc5",
-      "title": "超时过期关单",
-      "summary": "待裁决或已批准而尚未准入的单据以“超时过期”关闭。",
-      "description": "待裁决或已批准、且不在待记放行中的单据可以被判超时，以“超时过期”关闭；同时撤下它的各项待办，原待准入项的钉住凭据转入待解除。这里不设具体时限；起草中的单据不会超时过期。（REQ-1）",
-      "section": "中枢放行核查与钉住依据"
+      "version": "sha256:87d52e2fcd6540eb",
+      "title": "等待超时关闭未放行单据",
+      "summary": "单据等待审批或等待放行期间超时作废，以超时过期（Expired）关闭并回收已钉住但未进入放行的依据。",
+      "section": "放行门核查、钉住与准入收束"
     },
     "action:hubInstallEnvelopeRule": {
-      "version": "sha256:e0426d8da1d6f1d3",
-      "title": "安装信封映射规则",
-      "summary": "中枢为上游的写能力安装一次信封映射规则。",
-      "description": "只有这个上游的这项写能力还没有映射规则时，中枢才安装；没有这条规则，上游会话就不能把该能力声明为可用。（REQ-2）",
-      "section": "上游会话与观察"
+      "version": "sha256:6a9665550944037c",
+      "title": "安装写信封映射规则",
+      "summary": "在上游写能力声明上线为可用前，先向接入与映射治理注册表安装对应信封映射规则。",
+      "section": "上游接入与观察流变更"
     },
     "action:openUpstreamSession": {
-      "version": "sha256:0895866bfb09bc08",
+      "version": "sha256:6cb3fd0d975f7328",
       "title": "建立上游会话",
-      "summary": "离线的上游建立会话并声明写能力。",
-      "description": "只有上游当前不在线时才能建立会话。会话里的写能力只能声明为可用或不支持；未提及的能力之后查询得到“未知”。声明为可用的能力必须已经装好映射规则，否则不能建立。（REQ-2）",
-      "section": "上游会话与观察"
+      "summary": "上游离线时建立或重连会话，上报在线写能力声明（可用、不支持或未声明）。",
+      "description": "上游接入点在当前离线状态下建立新会话并向接入注册表写入在线写能力映射，使中枢放行门可据此判断能力为可用、明确不支持或未知。",
+      "section": "上游接入与观察流变更"
     },
     "action:pinTicketBasis": {
-      "version": "sha256:42280de151d61071",
-      "title": "钉住单据依据",
-      "summary": "钉住待钉住单据的依据，并把它和信封草稿送去等待准入。",
-      "description": "单据列在待钉住、仍已批准、依据有效、能力此刻可用、且所用钉住凭据没在使用时，中枢把单据的全部依据钉住，防止裁剪；单据移出待钉住，带着钉住凭据和当前信封草稿进入待准入。（REQ-1、REQ-2）",
-      "section": "中枢放行核查与钉住依据"
+      "version": "sha256:4162c15b289686e9",
+      "title": "钉住放行观察依据",
+      "summary": "复核依据健全且能力可用后在观察日志中钉住依据防裁剪，并携带获批信封草稿进入准入线。",
+      "description": "中枢从待钉住线取出单据，再次确认依据健全与上游写能力在线可用后调用钉住端口锁定该单据的全部观察依据，同时将钉住凭据与获批信封草稿一并放入已钉住待准入线。",
+      "section": "放行门核查、钉住与准入收束"
     },
     "action:proposeTicket": {
-      "version": "sha256:397a7bc0e5c8363d",
-      "title": "起草单据",
-      "summary": "用一条净有效观察和一份信封草稿新建第 1 版单据。",
-      "description": "单据编号未用过、所选观察仍净有效时，提交方新建单据：依据就是这一条观察，带一份信封草稿（单独商品或内嵌衍生品两种之一），版本为 1，处于起草中。（REQ-1、REQ-2）",
-      "section": "单据起草、修订与送审"
+      "version": "sha256:9845625270a18b3d",
+      "title": "起草写意图单据",
+      "summary": "基于当前净有效观察位点与选定信封草稿起草第 1 版写意图单据。",
+      "description": "意图提交方选取当前净有效且未裁剪的观察位点作为依据，绑定独立商品或嵌入式衍生品信封草稿，在审批门中创建初始版本为 1 的写意图单据。",
+      "section": "写意图起草、修订与送审"
     },
     "action:proposerWithdrawTicket": {
-      "version": "sha256:def5964afed865f0",
-      "title": "提交方撤回单据",
-      "summary": "起草中或待裁决的单据以“主动撤回”关闭。",
-      "description": "提交方只能撤回起草中或待裁决的单据，已批准的不能撤回；撤回后单据以“主动撤回”关闭。在途的审批请求不撤回，之后到达会被拒收。（REQ-1）",
-      "section": "单据起草、修订与送审"
+      "version": "sha256:9585563cae1aaa2c",
+      "title": "提交方主动撤回未获批单据",
+      "summary": "在外部裁决批准前主动撤销草稿或待审单据，以主动撤回（Withdrawn）关闭单据。",
+      "section": "写意图起草、修订与送审"
     },
     "action:releaseBasisPin": {
-      "version": "sha256:69a0eb1a89ae5109",
-      "title": "解除钉住依据",
-      "summary": "对待解除的钉住凭据解除钉住。",
-      "description": "中枢到观察日志解除这一钉住凭据；原来受它保护的记录若没有别的钉住覆盖，之后可以被裁剪。这一步只做解除钉住，不改单据，也不清理其他待办。",
-      "section": "中枢放行核查与钉住依据"
+      "version": "sha256:84a48966c45c6bfd",
+      "title": "解除放行依据钉住",
+      "summary": "尝试收束或中止后向观察日志释放钉住凭据，并清理已关闭单据的瞬断暂挂记录。",
+      "description": "中枢消费待解钉线上的凭据，调用观察日志解钉端口归还保护锁，若关联单据已关闭则顺带清理其瞬断暂挂标记，使历史观察得以正常参与后续保留期裁剪。",
+      "section": "放行门核查、钉住与准入收束"
     },
     "action:retractObservation": {
-      "version": "sha256:df1eb10f3cf62d98",
-      "title": "撤回观察",
-      "summary": "在线上游对一条仍净有效的观察追加撤回记录。",
-      "description": "上游在线、被撤回的观察仍净有效、撤回记录的位点未被使用时，写入撤回记录，该观察从此不再净有效；依据被钉住也挡不住撤回。依赖它且已批准的单据不能再记放行，可按依据失效关闭（已在待记放行中的要先中止）；起草中或待裁决且版本号小于 3 的单据仍可改用别的观察修订；已放行的单据和写尝试不受影响。（REQ-1、REQ-3）",
-      "section": "上游会话与观察"
+      "version": "sha256:0f97bcaf43af54b6",
+      "title": "追加负差分撤回观察",
+      "summary": "对当前净有效且未裁剪的正向观察追加负差分增量并登记替代关系。",
+      "description": "上游针对某条仍在当前纪元内净有效的正向观察追加对应的负差分撤回位点，使该观察退出净有效集合：未放行单据据此无法放行而应关单，已放行写记录则保持不可逆不受影响。",
+      "section": "上游接入与观察流变更"
     },
     "action:reviseDraft": {
-      "version": "sha256:0a52a73c735949ec",
-      "title": "修订单据",
-      "summary": "起草中或待裁决的单据换成新依据和新草稿，版本加一并回到起草中。",
-      "description": "单据起草中或待裁决、版本号小于 3、所选观察净有效时，提交方可以修订：版本号加一，依据和信封草稿换成新的，回到起草中。此前发出的审批请求不撤回，以后到达时会被判为版本冲突（单据若已终结则判为迟到裁决）。（REQ-1、REQ-2）",
-      "section": "单据起草、修订与送审"
+      "version": "sha256:9bf87646507ad99f",
+      "title": "并发修订单据草稿",
+      "summary": "在单据获批或关闭前递增版本号、替换观察依据与信封草稿，并作废旧版送审状态。",
+      "description": "意图提交方对尚未获批且未关闭的单据发起修订，版本号加一并更新观察依据与信封草稿，同时撤销此前的送审登记，从而使仍在途的旧版审批裁决必然触发版本冲突。",
+      "section": "写意图起草、修订与送审"
     },
     "action:ruleOnTicket": {
-      "version": "sha256:c7addb200cb7cb03",
-      "title": "外部裁决回传",
-      "summary": "裁决系统对一条在途请求回传批准或驳回，只有版本对得上且单据待裁决时才生效。",
-      "description": "裁决系统对一条在途审批请求回传批准或驳回。单据已终结（已放行、已关闭或已驳回）时返回“单据已终结，拒收迟到裁决”；单据待裁决且版本与请求一致时返回“裁决已记录”，批准则转为已批准，驳回则转为已驳回；其余情况返回“版本冲突已拒绝”。只有裁决已记录会改变单据；无论哪种结果，这条请求都被消费掉。（REQ-1）",
-      "section": "外部裁决"
+      "version": "sha256:691b9489b1cc79d2",
+      "title": "异步审批裁决",
+      "summary": "外部裁决系统仅凭在途审批请求回传批准或拒绝（不窥探关单状态）；已关闭单据返回 TicketClosed，版本失配返回 VersionConflict。",
+      "description": "外部裁决系统消费在途审批线上的 (t, expectVer) 请求回传裁决：单据已关闭时由端口安全返回 TicketClosed 不改状态；未关闭且版本匹配时生效；若期间发生并发修订则被拒为 VersionConflict。",
+      "section": "异步审批裁决"
     },
     "action:startObsEpoch": {
-      "version": "sha256:060562142dfd1503",
+      "version": "sha256:63189a31f1a47095",
       "title": "开启观察流新纪元",
-      "summary": "在线上游在未用过的位点写入纪元起点，旧纪元的观察不再净有效。",
-      "description": "上游在线且位点未被使用时，写入纪元起点：纪元号第一次为 1，以后比当前最大纪元大一。旧纪元的正向观察由此不再净有效，以它们为依据的单据依据随之失效。（REQ-3）",
-      "section": "上游会话与观察"
+      "summary": "向观察日志写入严格递增的新纪元锚点，使该流旧纪元活跃观察退出当前活跃集。",
+      "description": "上游在在线状态下开启新的观察流纪元并登记代际缺口位点，旧纪元中的观察位点随之失效，依赖旧纪元依据的未放行单据将被放行门识别为依据失效。",
+      "section": "上游接入与观察流变更"
     },
     "action:submitForApproval": {
-      "version": "sha256:25ca2a173969e7fe",
+      "version": "sha256:9f19492633fc7494",
       "title": "送审当前版本",
-      "summary": "起草中的单据转为待裁决，并发出带版本号的审批请求。",
-      "description": "只有起草中的单据能送审：单据改为待裁决，同时记下一条写明单据和当前版本号的在途审批请求，等外部裁决系统处理。（REQ-1）",
-      "section": "单据起草、修订与送审"
+      "summary": "将单据当前最新版本登记为送审态，并向在途审批线投递带版本号的审批请求。",
+      "description": "意图提交方在单据未关闭、未获批且当前未处于送审态时，将其最新版本号写入审批门送审记录，并把单据与版本号组合放入在途审批线等待异步裁决。",
+      "section": "写意图起草、修订与送审"
     },
     "gherkin": {
-      "version": "sha256:ffbcbdac929f0dc4",
+      "version": "sha256:41800a3722e0da8b",
       "gherkin": {
-        "feature": "观察撤回、单据修订与放行把关",
-        "narrative": "检验单据修订、迟到裁决、观察撤回、裁剪、上游断线、超时和泳道占用交错时，放行把关是否仍然守得住。",
+        "feature": "观察负差分撤回、并发修订与执行断点放行（retraction_and_release_gate）",
+        "narrative": "验证执行断点在并发修订、外部裁决系统滞后回传、观察侧负差分撤回与双向闭合裁剪、主动撤回与超时作废、上游瞬断以及车道互斥交错下的版本一致性、草稿不掉包与不可逆放行边界。",
         "background": [
           {
             "keyword": "Given",
-            "text": "参与方是意图提交方、外部裁决系统、中枢、上游接入和日志裁剪器"
+            "text": "参与协作方包括：意图提交方、外部裁决系统、中枢放行门、上游接入与后台日志裁剪器"
           },
           {
             "keyword": "And",
-            "text": "接入与能力登记、观察日志、审批与放行单据、外部写边界四份数据各由一个业务模块保存"
+            "text": "持久化状态由接入注册表、观察日志存储、执行断点与外部写边界四个契约模块共同持有"
           }
         ],
         "rules": [
           {
-            "id": "ruling-applies-to-current-version",
-            "title": "裁决只对当前待裁决的版本生效，放行的草稿不掉包",
-            "description": "旧版本的裁决和终结后的裁决都不能改变单据，途中携带的信封草稿始终是当前版本。",
+            "id": "revision-and-closed-ruling",
+            "title": "并发修订后旧版裁决报版本冲突，已关闭单据拒收迟到裁决，且草稿全程不可掉包",
+            "description": "已放行尝试必已准入写边界车道，流经待准入与待记放行线的信封草稿始终与获批绑定草稿完全一致，迟到裁决绝不改写已关闭单据。",
             "sourceKeys": [
               "property:releasedMatchesLatestAndAdmitted",
               "target:witnessStaleApprovalRejectedAfterRevision",
@@ -185,40 +182,40 @@
             "scenarios": [
               {
                 "id": "stale-ruling-conflict",
-                "title": "旧版本的批准迟到，返回版本冲突",
+                "title": "单据送审后遭并发修订并重送第 2 版，滞后抵达的第 1 版批准触发版本冲突",
                 "kind": "witness",
                 "tags": [
-                  "版本一致"
+                  "版本一致性",
+                  "并发交错"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "提交方起草第 1 版单据并送审"
-                  },
-                  {
-                    "keyword": "And",
-                    "text": "裁决回来前，提交方修订出第 2 版并再次送审"
+                    "text": "意图提交方起草第 1 版写意图单据并送交外部裁决"
                   },
                   {
                     "keyword": "When",
-                    "text": "裁决系统这时才对第 1 版回传批准"
+                    "text": "在外部裁决回传前，提交方并发修订升级至第 2 版并送审（第 2 版仍在待审）"
+                  },
+                  {
+                    "keyword": "And",
+                    "text": "外部裁决系统滞后消费在途的第 1 版请求并回传「批准」"
                   },
                   {
                     "keyword": "Then",
-                    "text": "结果为“版本冲突已拒绝”，第 2 版仍是待裁决"
+                    "text": "执行断点精确返回「版本冲突已拒绝」，第 2 版不会被旧裁决误放行"
                   }
                 ],
                 "sourceKeys": [
                   "target:witnessStaleApprovalRejectedAfterRevision",
                   "action:reviseDraft",
-                  "action:submitForApproval",
                   "action:ruleOnTicket"
                 ],
                 "traceTarget": "witnessStaleApprovalRejectedAfterRevision"
               },
               {
                 "id": "late-ruling-on-closed-ticket",
-                "title": "单据终结后拒收迟到裁决",
+                "title": "待审单据关闭后，迟到抵达的外部裁决被安全拒收为「单据已关闭」",
                 "kind": "witness",
                 "tags": [
                   "迟到裁决"
@@ -226,60 +223,56 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据送审后，裁决回来前已经终结，例如被撤回或超时过期"
+                    "text": "单据在待审期间因主动撤回或等待超时而进入关闭状态"
                   },
                   {
                     "keyword": "When",
-                    "text": "裁决系统仍对在途请求回传裁决"
+                    "text": "外部裁决系统消费仍在途的审批请求并回传裁决"
                   },
                   {
                     "keyword": "Then",
-                    "text": "结果为“单据已终结，拒收迟到裁决”，单据保持原样"
+                    "text": "执行断点安全返回「单据已关闭拒收迟到裁决」，单据状态与关闭原因不被改写"
                   }
                 ],
                 "sourceKeys": [
                   "target:witnessLateApprovalOnClosedTicketRejected",
-                  "action:ruleOnTicket",
-                  "action:proposerWithdrawTicket",
-                  "action:hubExpireTicket"
+                  "action:ruleOnTicket"
                 ],
                 "traceTarget": "witnessLateApprovalOnClosedTicketRejected"
               }
             ]
           },
           {
-            "id": "invalid-basis-never-released",
-            "title": "依据失效或能力不是可用时不准入、不放行",
-            "description": "依据失效的单据不能准入或记下放行；中枢可据此关单，或中止已准入而未记放行的写尝试。",
+            "id": "basis-retraction-blocks-unreleased-keeps-released",
+            "title": "放行前依据被负差分撤回必须优雅关单或中止未越障尝试；放行后原依据撤回绝不撤销已放行外部写",
+            "description": "严格隔离观察宇宙的可撤回性与效应宇宙的不可逆性：未放行单据在依据失效时阻断并关单或失效未越障尝试，已放行写记录则永久保留。",
             "sourceKeys": [
               "property:noNewReleaseWithInvalidBasis",
+              "property:minusDeltaConfinedToObsUniverse",
               "target:witnessRetractedBasisClosesApprovedTicket",
+              "target:witnessMinusAfterReleaseKeepsEffectIntact",
               "target:witnessAdmitAbortExpiresUnbarriered"
             ],
             "scenarios": [
               {
                 "id": "retract-before-release-closes",
-                "title": "钉住后撤回依据，单据按依据失效关闭",
+                "title": "单据获批后放行前，原观察依据被负差分撤回导致优雅关单不放行",
                 "kind": "witness",
                 "tags": [
-                  "依据失效"
+                  "依据失效拦截"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据已批准，依据已钉住，正等待准入"
+                    "text": "单据已基于正向观察位点获批，但尚未记录正式放行"
                   },
                   {
                     "keyword": "When",
-                    "text": "上游撤回依据中的观察"
+                    "text": "上游接入对该单据依赖的原正向观察追加负差分撤回"
                   },
                   {
                     "keyword": "Then",
-                    "text": "中枢以“依据失效”关闭单据并撤下待准入项"
-                  },
-                  {
-                    "keyword": "And",
-                    "text": "钉住凭据列为待解除，单据没有任何放行"
+                    "text": "放行门检测到依据不再健全，以「观测依据失效」优雅关闭单据且零外部写放行"
                   }
                 ],
                 "sourceKeys": [
@@ -291,28 +284,24 @@
               },
               {
                 "id": "admit-abort-expires-unbarriered",
-                "title": "准入后依据或能力变化，写尝试记为未发出",
+                "title": "准入写边界后、记录放行前遭遇依据失效或能力变化，安全中止未越障尝试并释放车道",
                 "kind": "witness",
                 "tags": [
-                  "中止写尝试",
-                  "让出泳道"
+                  "车道释放",
+                  "异常中止"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据已准入外部写边界，尚未记下放行"
+                    "text": "单据已准入外部写边界车道，等待记录正式放行"
                   },
                   {
                     "keyword": "When",
-                    "text": "依据中的观察被撤回，或写能力不再可用"
+                    "text": "此窗口内单据依据被撤回或上游写能力不再为「可用」"
                   },
                   {
                     "keyword": "Then",
-                    "text": "中枢把写尝试记为“未发出”并让出泳道"
-                  },
-                  {
-                    "keyword": "And",
-                    "text": "钉住凭据列为待解除，单据仍为已批准"
+                    "text": "中枢将未越障写尝试失效为「屏障前未发出」以释放写车道，并归还观察依据钉住凭据"
                   }
                 ],
                 "sourceKeys": [
@@ -320,38 +309,26 @@
                   "action:abortReleaseBasisLost"
                 ],
                 "traceTarget": "witnessAdmitAbortExpiresUnbarriered"
-              }
-            ]
-          },
-          {
-            "id": "retraction-stays-within-observations",
-            "title": "撤回只影响观察，不撤销已放行的外部写",
-            "description": "撤回记录与被撤回观察成对裁剪，事后撤回不改变已放行的写尝试。",
-            "sourceKeys": [
-              "property:minusDeltaConfinedToObsUniverse",
-              "target:witnessMinusAfterReleaseKeepsEffectIntact",
-              "target:witnessRetractedPairCompacted"
-            ],
-            "scenarios": [
+              },
               {
                 "id": "retract-after-release-keeps-effect",
-                "title": "放行后撤回依据，写尝试仍然保留",
+                "title": "单据正式放行进入写边界后，原观察依据遭负差分撤回但已放行写记录不可逆保留",
                 "kind": "witness",
                 "tags": [
-                  "已放行不可撤销"
+                  "效应不可逆"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据经能力核查、钉住依据和准入后已记下放行"
+                    "text": "获批单据已完成能力核查、依据钉住、写边界准入与不可逆放行登记"
                   },
                   {
                     "keyword": "When",
-                    "text": "上游事后撤回依据中的观察"
+                    "text": "上游接入事后对该单据原依据位点追加负差分撤回"
                   },
                   {
                     "keyword": "Then",
-                    "text": "单据仍为已放行，写尝试记录保留且不会变成“未发出”"
+                    "text": "该单据的已放行状态与写边界车道中的写尝试记录完整保留，绝不被反标为未发出"
                   }
                 ],
                 "sourceKeys": [
@@ -360,26 +337,66 @@
                   "action:retractObservation"
                 ],
                 "traceTarget": "witnessMinusAfterReleaseKeepsEffectIntact"
-              },
+              }
+            ]
+          },
+          {
+            "id": "pin-protects-and-paired-compaction",
+            "title": "放行在途依据全程受钉住保护，未钉住历史位点与撤回对按双向闭合并发回收",
+            "description": "依据钉住至放行落定前绝不会被后台日志裁剪器误删，未钉住撤回对则成对闭合裁剪。",
+            "sourceKeys": [
+              "property:inflightReleaseBasisPinnedAndUncompacted",
+              "target:witnessPinnedBasisProtectedFromCompaction",
+              "target:witnessRetractedPairCompacted"
+            ],
+            "scenarios": [
               {
-                "id": "retracted-pair-compacted",
-                "title": "撤回记录与观察一起被裁剪",
+                "id": "pinned-protected-unpinned-compacted",
+                "title": "在途依据受钉住保护免遭回收，同时其他未钉住历史观察被并发闭合裁剪",
                 "kind": "witness",
                 "tags": [
-                  "成对裁剪"
+                  "钉住防裁剪"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "一条观察已被撤回，且没有被钉住"
+                    "text": "中枢放行门已为待放行单据钉住其观察依据，同时日志中存在其他未钉住历史位点"
                   },
                   {
                     "keyword": "When",
-                    "text": "裁剪器裁剪这条观察或它的撤回记录"
+                    "text": "后台日志裁剪器并发执行双向闭合裁剪"
                   },
                   {
                     "keyword": "Then",
-                    "text": "两条记录一起标为已裁剪，内容仍在日志里"
+                    "text": "未钉住的历史位点被成功回收，而所有在途单据依据全程受钉住覆盖且零被裁剪"
+                  }
+                ],
+                "sourceKeys": [
+                  "target:witnessPinnedBasisProtectedFromCompaction",
+                  "action:pinTicketBasis",
+                  "action:compactUnpinned"
+                ],
+                "traceTarget": "witnessPinnedBasisProtectedFromCompaction"
+              },
+              {
+                "id": "retracted-pair-compacted",
+                "title": "未钉住的负差分撤回对在保留期推进时被成对闭合裁剪",
+                "kind": "witness",
+                "tags": [
+                  "成对闭合裁剪"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "正向观察位点已被负差分撤回，且正负两位点均未被任何放行流程钉住"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "后台日志裁剪器执行双向闭合裁剪"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "该负差分与其被撤回正向位点成对同时收入已裁剪集合"
                   }
                 ],
                 "sourceKeys": [
@@ -391,74 +408,37 @@
             ]
           },
           {
-            "id": "pin-protects-basis",
-            "title": "放行途中的依据不会被裁掉",
-            "description": "依据从钉住起一直受保护，直到中枢解除钉住。",
-            "sourceKeys": [
-              "property:inflightReleaseBasisPinnedAndUncompacted",
-              "target:witnessPinnedBasisProtectedFromCompaction"
-            ],
-            "scenarios": [
-              {
-                "id": "pinned-protected-unpinned-compacted",
-                "title": "裁剪照常进行，钉住的依据保留",
-                "kind": "witness",
-                "tags": [
-                  "钉住防裁剪"
-                ],
-                "steps": [
-                  {
-                    "keyword": "Given",
-                    "text": "中枢已为单据钉住依据，日志里还有没被钉住的记录"
-                  },
-                  {
-                    "keyword": "When",
-                    "text": "裁剪器裁剪没被钉住的记录"
-                  },
-                  {
-                    "keyword": "Then",
-                    "text": "裁剪成功，被钉住的观察全部仍保留"
-                  }
-                ],
-                "sourceKeys": [
-                  "target:witnessPinnedBasisProtectedFromCompaction",
-                  "action:pinTicketBasis",
-                  "action:compactUnpinned"
-                ],
-                "traceTarget": "witnessPinnedBasisProtectedFromCompaction"
-              }
-            ]
-          },
-          {
-            "id": "disconnect-only-defers",
-            "title": "断线只暂挂，在线明确不支持才关单",
-            "description": "上游不在线时能力是不可用，单据暂挂；只有在线声明不支持才按不支持处理。",
+            "id": "disconnect-unsupported-lifecycle-and-lane",
+            "title": "瞬断暂挂、在线不支持关单、主动撤回/超时作废及同泳道互斥各司其职",
+            "description": "杜绝瞬断误杀单据；支持主动撤回与超时作废；同泳道已有未决尝试时第二单据命中车道阻塞暂缓放行。",
             "sourceKeys": [
               "property:noUnsupportedCloseWhileDisconnected",
               "target:witnessTransientDisconnectDefersWithoutClosing",
               "target:witnessUnsupportedOnlineClosesTicket",
-              "target:witnessUnsupportedAfterPinAbortsAdmission"
+              "target:witnessTicketWithdrawnBeforeRelease",
+              "target:witnessTicketExpiredBeforeRelease",
+              "target:witnessLaneBlockedDefersSecondTicket"
             ],
             "scenarios": [
               {
                 "id": "transient-disconnect-defers",
-                "title": "上游断线时单据列为待重连",
+                "title": "上游瞬断返回不可用时暂挂单据不关单",
                 "kind": "witness",
                 "tags": [
-                  "断线暂挂"
+                  "瞬断容错"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据已批准且依据有效，上游会话已经断开"
+                    "text": "已获批单据等待核查上游在线写能力，上游会话突然断开"
                   },
                   {
                     "keyword": "When",
-                    "text": "中枢核查写能力，得到“不可用”"
+                    "text": "中枢放行门查询能力得到「会话离线不可用」"
                   },
                   {
                     "keyword": "Then",
-                    "text": "单据列为待重连，保持已批准且不关闭"
+                    "text": "单据进入重连暂挂线而非关闭为「上游能力不支持」"
                   }
                 ],
                 "sourceKeys": [
@@ -470,7 +450,7 @@
               },
               {
                 "id": "online-unsupported-closes",
-                "title": "上游在线声明不支持时关单",
+                "title": "上游在线明确声明不支持写能力时优雅关闭单据",
                 "kind": "witness",
                 "tags": [
                   "明确不支持"
@@ -478,15 +458,15 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据已批准且依据有效，上游在线并声明写能力不支持"
+                    "text": "上游处于在线会话状态，并明确上报目标写能力为「不支持」"
                   },
                   {
                     "keyword": "When",
-                    "text": "中枢核查能力后执行按不支持关单"
+                    "text": "中枢放行门核查能力并消费不支持待关单线"
                   },
                   {
                     "keyword": "Then",
-                    "text": "单据以“上游能力不支持”关闭，没有放行"
+                    "text": "单据被准确关闭为「上游能力不支持」，且不产生任何外部写放行"
                   }
                 ],
                 "sourceKeys": [
@@ -497,125 +477,53 @@
                 "traceTarget": "witnessUnsupportedOnlineClosesTicket"
               },
               {
-                "id": "unsupported-after-pin-aborts-admission",
-                "title": "钉住后上游改为不支持，中枢中止准入",
+                "id": "withdraw-and-expire-before-release",
+                "title": "未放行单据可由提交方主动撤回或等待超时作废关闭",
                 "kind": "witness",
                 "tags": [
-                  "中止准入"
+                  "生命周期关闭"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据依据已钉住，正等待准入"
-                  },
-                  {
-                    "keyword": "And",
-                    "text": "上游断线后重新建立会话，声明该写能力不支持"
+                    "text": "写意图单据尚未放行进入外部写边界"
                   },
                   {
                     "keyword": "When",
-                    "text": "中枢中止准入"
+                    "text": "提交方在批准前主动撤回单据，或中枢在等待期间触发超时作废"
                   },
                   {
                     "keyword": "Then",
-                    "text": "单据仍为已批准并列为待按不支持关单，钉住凭据列为待解除"
-                  }
-                ],
-                "sourceKeys": [
-                  "target:witnessUnsupportedAfterPinAbortsAdmission",
-                  "action:abortAdmitUnsupported"
-                ],
-                "traceTarget": "witnessUnsupportedAfterPinAbortsAdmission"
-              }
-            ]
-          },
-          {
-            "id": "withdraw-expire-and-lane",
-            "title": "放行前可撤回或过期，同一泳道不并行",
-            "description": "撤回限于起草中与待裁决；超时限于待裁决与尚未准入的已批准单据；泳道被占时不准入。",
-            "sourceKeys": [
-              "target:witnessTicketWithdrawnBeforeRelease",
-              "target:witnessTicketExpiredBeforeRelease",
-              "target:witnessLaneBlockedDefersSecondTicket"
-            ],
-            "scenarios": [
-              {
-                "id": "withdraw-before-release",
-                "title": "提交方在裁决前撤回单据",
-                "kind": "witness",
-                "tags": [
-                  "主动撤回"
-                ],
-                "steps": [
-                  {
-                    "keyword": "Given",
-                    "text": "单据处于起草中或待裁决"
-                  },
-                  {
-                    "keyword": "When",
-                    "text": "提交方撤回单据"
-                  },
-                  {
-                    "keyword": "Then",
-                    "text": "单据以“主动撤回”关闭，没有放行"
+                    "text": "单据分别关闭为「主动撤回」或「超时过期」，不产生外部写放行"
                   }
                 ],
                 "sourceKeys": [
                   "target:witnessTicketWithdrawnBeforeRelease",
-                  "action:proposerWithdrawTicket"
+                  "target:witnessTicketExpiredBeforeRelease",
+                  "action:proposerWithdrawTicket",
+                  "action:hubExpireTicket"
                 ],
                 "traceTarget": "witnessTicketWithdrawnBeforeRelease"
               },
               {
-                "id": "expire-before-release",
-                "title": "等待中的单据超时过期",
-                "kind": "witness",
-                "tags": [
-                  "超时过期"
-                ],
-                "steps": [
-                  {
-                    "keyword": "Given",
-                    "text": "单据待裁决，或已批准但尚未进入待记放行"
-                  },
-                  {
-                    "keyword": "When",
-                    "text": "中枢判定单据超时"
-                  },
-                  {
-                    "keyword": "Then",
-                    "text": "单据以“超时过期”关闭，待办撤下，已钉住的依据列为待解除"
-                  }
-                ],
-                "sourceKeys": [
-                  "target:witnessTicketExpiredBeforeRelease",
-                  "action:hubExpireTicket"
-                ],
-                "traceTarget": "witnessTicketExpiredBeforeRelease"
-              },
-              {
                 "id": "lane-blocked-defers-second-ticket",
-                "title": "泳道被占时另一张单据暂缓",
+                "title": "首单占用写车道时，第二单据命中「泳道占用受阻」并退回解钉等待后续重放",
                 "kind": "witness",
                 "tags": [
-                  "泳道占用"
+                  "泳道互斥"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "泳道已被另一张单据的写尝试占用，这张单据已批准并钉住依据"
+                    "text": "第一张单据已准入目标写车道且尚未完结"
                   },
                   {
                     "keyword": "When",
-                    "text": "中枢为这张单据申请准入"
+                    "text": "第二张获批单据申请向同一写车道准入"
                   },
                   {
                     "keyword": "Then",
-                    "text": "写边界返回“泳道占用受阻”，不新增写尝试"
-                  },
-                  {
-                    "keyword": "And",
-                    "text": "单据仍为已批准，钉住凭据列为待解除"
+                    "text": "写边界返回「泳道占用受阻」，第二单据归还钉住凭据等待后续重放行"
                   }
                 ],
                 "sourceKeys": [
@@ -630,227 +538,214 @@
       }
     },
     "module": {
-      "version": "sha256:d6ac3b597e61d0e9",
-      "title": "观察撤回、单据修订与放行把关",
-      "summary": "检验单据从起草、裁决到记下放行的全过程中，迟到裁决、观察撤回、新纪元、裁剪和上游断线交错时，放行把关是否仍然守得住。",
-      "description": "意图提交方基于一条净有效观察起草带信封草稿的单据并送审，外部裁决系统批准或驳回。批准后中枢核查上游写能力、钉住依据、向外部写边界申请准入，最后记下放行并解除钉住。过程中上游可能撤回观察、开启新纪元或断线，裁剪器可能裁剪日志，单据也可能被撤回或超时过期。推演只设一个上游、一条观察流、一条泳道和两张单据，并且只走到记下放行为止：这里不推演写尝试的实际发送和结果，所以已准入又未记为未发出的写尝试一直占道。",
+      "version": "sha256:7e56c56239d257b0",
+      "title": "观察负差分撤回、并发修订与执行断点放行",
+      "summary": "推演执行断点在并发修订、外部裁决系统滞后回传、观察侧负差分撤回与双向闭合裁剪、单据主动撤回与超时过期及上游瞬断交错下的版本一致性与不可逆放行边界（REQ-1、REQ-2、REQ-3）。",
       "concern": [
-        "提交方已经修订过单据，外部裁决系统对旧版本的迟到裁决却把修订后的信封草稿放行出去（REQ-1、REQ-2）",
-        "单据的依据观察已被撤回、被更新的纪元取代或已裁剪，单据仍然被放行（REQ-1、REQ-3）",
-        "上游只是断线，单据却被当作“上游能力不支持”关闭（REQ-2）",
-        "裁剪只裁掉撤回记录与被撤回观察中的一条，把这一对拆开（REQ-1、REQ-3）",
-        "事后撤回观察把已经放行的外部写抹掉或改写（REQ-1、REQ-3）"
+        "并发修订与外部系统滞后回传交错时，旧版本继续裁决可能错误放行新版本意图或掉包信封草稿（REQ-1、REQ-2）",
+        "观察侧负差分撤回、断线开新纪元或保留期裁剪导致已通过断点的单据依据失效仍被准入或放行，或误裁已钉住依据/拆散撤回对（REQ-1、REQ-3）",
+        "上游瞬断返回不可用时误把未过期单据永久关闭，或观察侧负差分反向破坏已放行的不可逆外部写记录（REQ-1、REQ-2、REQ-3）",
+        "未放行单据在主动撤回、等待超时或准入后失基/失能中止时未能释放车道与钉住凭据，或已关闭单据被迟到裁决改写（REQ-1、REQ-2）"
       ]
     },
     "participant:approver": {
       "version": "sha256:941ebd512a507bf8",
       "title": "外部裁决系统",
-      "summary": "对在途审批请求写明的单据和版本回传批准或驳回。",
-      "description": "一套独立的外部裁决实现，只处理在途审批请求，对其中写明的单据和版本给出批准或驳回；它内部由谁审、怎么审，这里不关心。"
+      "summary": "位于 UTA 之外的外部裁决实现，对挂起在执行断点上的指定版本回传继续或拒绝裁决；UTA 不关心其内部谁审或如何审。"
     },
     "participant:compactor": {
       "version": "sha256:bf22f8f3c4c7dec9",
       "title": "日志裁剪器",
-      "summary": "裁剪没有被钉住的日志记录，绝不拆开撤回记录与被撤回观察这一对。",
-      "description": "观察日志的后台裁剪角色：随时可能把没有被钉住的记录标为已裁剪，包括仍然净有效的观察；被钉住的依据不能裁，撤回记录与被撤回观察要么一起裁剪、要么都保留。裁剪只改保留状态，记录内容仍在日志里。"
+      "summary": "并发按双向闭合规则裁剪未被钉住的历史观察位点，绝不触碰已钉住依据或拆散撤回对。",
+      "description": "代表观察日志存储的后台保留期回收进程，随时尝试回收历史观察位点，但严格遵守“已钉住不可裁”与“正负撤回对必须同进同出”的双向闭合约束。"
     },
     "participant:hub": {
       "version": "sha256:2c7f5e5a388c2520",
-      "title": "中枢",
-      "summary": "负责安装映射规则、核查写能力、钉住依据、申请准入、记下放行、解除钉住，以及在条件不满足时中止或关闭单据。",
-      "description": "连接审批与放行单据、观察日志、接入登记和外部写边界的协调者：放行前持续核查依据和上游写能力，准入前先钉住依据防止裁剪，让批准过的信封草稿原样传下去；依据失效或写能力不再是可用时中止尚未记放行的尝试，并按情形挂起或关闭单据。"
+      "title": "中枢放行门",
+      "summary": "负责安装映射规则、上游能力核查、观察依据钉住、写边界准入、放行登记、解钉收束、失效/不支持/超时关单与中止清理。",
+      "description": "连接审批门、观察日志与外部写边界的中枢协调者：持续校验上游在线写能力与观察依据健全性，在准入前钉住依据防裁剪、确保获批信封草稿原样流转，并在依据失效或上游声明不支持时安全中止未发出尝试与优雅关单。"
     },
     "participant:proposer": {
       "version": "sha256:58736086d8bde46b",
       "title": "意图提交方",
-      "summary": "基于净有效观察起草单据，在裁决前修订、送审或主动撤回。",
-      "description": "发起外部写意图的策略或业务方：选一条净有效观察作依据并配上信封草稿起草单据；在单据获批或终结前可以修订依据和草稿、送交审批，也可以主动撤回。"
+      "summary": "基于当前净有效观察与信封草稿起草写意图单据，并在获批前修订草稿、送交审批或主动撤回。",
+      "description": "代表发起交易或外部写意图的策略或业务方，负责选定有效观察依据起草单据、在审批未落地前并发修订版本与信封草稿，以及将当前最新版本提交审批。"
     },
     "participant:upstream": {
       "version": "sha256:49b5da9e06ebe410",
       "title": "上游接入",
-      "summary": "建立和断开上游会话，开启观察纪元，追加正向观察和撤回记录。",
-      "description": "向中枢提供行情与交易能力的外部上游：建立会话时声明写能力，会话可能断开；在线期间开启观察流的新纪元、追加正向观察，或撤回仍净有效的观察。"
+      "summary": "维护上游在线会话与能力声明，并持续开启观察纪元、追加正向观察与负差分撤回。",
+      "description": "代表向中枢接入行情与交易能力的外部上游通道，负责会话建连与瞬断、能力声明变更，以及在观察日志中开启新纪元、追加正向观察与负差分撤回。"
     },
     "property:inflightReleaseBasisPinnedAndUncompacted": {
-      "version": "sha256:c9ff35e12f043b03",
-      "title": "放行途中的依据受钉住保护",
-      "summary": "待准入和待记放行的单据，依据一直被钉住且没有被裁剪。",
-      "description": "待准入和待记放行的每一项：单据仍为已批准，钉住凭据仍然有效，单据的全部依据都在它钉住的范围内，这个范围里没有任何记录被裁剪。（REQ-1）"
+      "version": "sha256:987bc863c0c4adfe",
+      "title": "放行在途依据全程受钉住保护且未被裁剪",
+      "summary": "凡处于待准入或待记放行在途的单据，其观察依据必被有效钉住凭据覆盖且未被日志裁剪。",
+      "description": "保证在依据钉住之后直到放行落定前的整个窗口内，单据所依赖的观察位点始终包含在观察日志的活跃钉住集合中，并与已裁剪位点集合严格不相交。"
     },
     "property:minusDeltaConfinedToObsUniverse": {
-      "version": "sha256:bb5058cc97a592f4",
-      "title": "撤回不拆对也不撤销放行",
-      "summary": "撤回记录与被撤回观察一起裁剪或一起保留，已放行的写尝试不会变成未发出。",
-      "description": "每一对撤回记录与被撤回观察，要么都已裁剪，要么都仍保留；每一个记下放行的写尝试都仍在写边界的记录里，且阶段不是“未发出”。（REQ-1、REQ-3）"
+      "version": "sha256:2816003382cea9df",
+      "title": "负差分撤回双向闭合且绝不撤销已放行写记录",
+      "summary": "正负撤回对在日志裁剪中严格同进同出，且原依据遭负差分撤回绝不抹除已放行的不可逆写尝试。",
+      "description": "同时守住两条核心边界：在观察侧，任何负差分位点与其替代的正向位点在裁剪集合中双向同进同出、不留悬空负差分；在效应侧，凡已放行的写尝试始终不可逆地保留在写边界车道中且绝不会被反标为未发出。"
     },
     "property:noNewReleaseWithInvalidBasis": {
-      "version": "sha256:aef90a202db5c258",
-      "title": "依据失效或能力不是可用时不放行",
-      "summary": "刚准入或刚记下放行的单据，依据必须有效、写能力必须可用。",
-      "description": "刚得到“已准入”时，这个写尝试必须已进入待记放行，对应单据依据有效且能力可用；刚记下放行时，写尝试已在写边界登记，依据有效且能力可用。依据有效指依据非空，且每条观察都属于当前纪元、未被撤回、未被裁剪。（REQ-1、REQ-2）"
+      "version": "sha256:4120f56b15b32496",
+      "title": "依据失效或上游能力非可用时绝不准入或新放行",
+      "summary": "每次经写边界准入或正式记录放行时，单据观察依据必满足理论 basisSound 且上游在线能力必为可用。",
+      "description": "在 admitNormal 准入写边界以及 recordRelease 记录正式放行的每一刻严格核验：单据所依赖的观察位点必须满足理论函数 basisSound（当前纪元净有效且未裁剪），同时上游会话在线且写能力明确为可用。"
     },
     "property:noUnsupportedCloseWhileDisconnected": {
-      "version": "sha256:000c472fea3bb267",
-      "title": "断线不导致按不支持关单",
-      "summary": "只有上游在线明确声明不支持时，单据才能以不支持关闭。",
-      "description": "刚查过能力时：上游不在线则结果必须是不可用，结果为不可用时必须有单据列在待重连。刚以“上游能力不支持”关单时，上游必须在线且声明不支持。任何时候，待重连的单据都不能同时列为待按不支持关单或待钉住，以不支持关闭的单据也不在待重连里。（REQ-2）"
+      "version": "sha256:0a343f969c880cfd",
+      "title": "上游瞬断绝不导致不支持关闭",
+      "summary": "仅当上游在线且明确声明不支持时才允许以不支持关闭单据；上游离线查询必返回不可用并落入瞬断暂挂线而不混入不支持待关单线。",
+      "description": "跨线验证瞬断与不支持的隔离：每当执行 closeTicket(Unsupported) 时上游必在线且能力为 Unsupported；上游离线时 queryCapability 恒返回 Unavailable 并落入 deferredByDisconnect 而绝不进入 toCloseUnsupported，且暂挂单据绝不以 Unsupported 关闭。"
     },
     "property:releasedMatchesLatestAndAdmitted": {
-      "version": "sha256:e8d25411859c0f9e",
-      "title": "放行必经准入且草稿不掉包",
-      "summary": "放行过的写尝试都在写边界登记过，途中的信封草稿始终是单据当前那一版。",
-      "description": "每张单据记下放行的写尝试都能在外部写边界的记录里找到；待准入和待记放行中带的信封草稿都与单据当前的草稿一致，所以这些单据必须尚未终结。（REQ-1、REQ-2）"
+      "version": "sha256:8a4ea3ea83378a98",
+      "title": "已放行尝试必已准入且在途草稿与获批信封一致",
+      "summary": "凡已记录放行的写尝试必已准入写边界车道，且在途待准入与待记放行草稿始终与获批信封一致。",
+      "description": "保证审批门中记入已放行的每一笔写尝试都在写边界车道账本中真实存在，且流经待准入与待记放行两段顺接线的信封草稿与单据获批信封完全一致，杜绝绕过准入或中途掉包草稿。"
     },
     "property:safety": {
-      "version": "sha256:1c6b2f46cecd7cbe",
-      "title": "业务红线规则汇总",
-      "summary": "五条业务红线规则在推演的每一步都同时成立。",
-      "description": "包括：放行的写尝试都经过准入且草稿不掉包；放行途中的依据受钉住保护；依据失效或写能力不是可用时不准入、不放行；断线不会导致按不支持关单；撤回记录与被撤回观察一起裁剪或一起保留，且已放行的写不被撤销。"
+      "version": "sha256:9bc14ecaccd4adc2",
+      "title": "全局安全底线合取",
+      "summary": "要求全部五条审批放行与负差分隔离底线在模拟的每一步状态中同时成立。",
+      "description": "汇总已放行尝试准入与草稿一致性、在途放行依据全程钉住防裁剪、失效依据或非可用能力零新放行、瞬断绝不误关单以及负差分撤回双向闭合与效应不可逆五条安全底线。"
     },
     "target:witnessAdmitAbortExpiresUnbarriered": {
-      "version": "sha256:ee17674636840d1d",
-      "title": "准入后中止让出泳道",
-      "summary": "写尝试准入后因依据或能力变化记为未发出，单据保留已批准。",
-      "description": "场景要求出现：刚把一个写尝试记为“未发出”，同时有已批准单据的钉住凭据在待解除，并且它依据已失效或上游写能力不是可用。（REQ-1、REQ-2）"
+      "version": "sha256:c56b0496a8d41d88",
+      "title": "准入后失基或能力变化安全中止未越障写尝试",
+      "summary": "写尝试准入写边界尚未记放行前遭遇依据失效或上游能力不再可用，经未越障失效收束为未发出释放车道并转入待解钉线。",
+      "description": "验证准入后异常中止恢复路径可达：单据已准入写边界但未落正式放行时，因观察依据不再健全或上游能力不再可用，中枢及时调用 expireUnbarriered 失效未越障尝试释放写车道并将活跃钉住凭据转入待解钉线。"
     },
     "target:witnessLaneBlockedDefersSecondTicket": {
-      "version": "sha256:e4a190389de853d4",
-      "title": "泳道被占时另一单据暂缓",
-      "summary": "泳道已被写尝试占用时，准入申请被挡下，钉住凭据待解除。",
-      "description": "场景要求出现：准入申请返回“泳道占用受阻”，这时泳道里确有占道的写尝试，并且有已批准单据的钉住凭据列在待解除。（REQ-1）"
+      "version": "sha256:ec8fe3084b84885b",
+      "title": "写车道被占用时第二单据遇车道阻塞暂缓放行",
+      "summary": "首单占用写车道尚未完结时，第二单据申请写边界准入命中车道阻塞并转入待解钉线暂缓放行。",
+      "description": "验证同泳道并发放行互斥：第一张单据已准入占用目标写车道且尚未完结时，第二张获批单据调用 admitNormal 命中 LaneBlocked 并将其活跃钉住凭据转入待解钉线暂缓放行。"
     },
     "target:witnessLateApprovalOnClosedTicketRejected": {
-      "version": "sha256:1cb392acb0569c49",
-      "title": "终结单据拒收迟到裁决",
-      "summary": "裁决到达时单据已终结，结果为拒收且单据不变。",
-      "description": "场景要求出现：裁决系统回传裁决时单据已终结，可能是已放行、已关闭（主动撤回、超时过期、依据失效或上游能力不支持）或已驳回，结果为“单据已终结，拒收迟到裁决”。（REQ-1）"
+      "version": "sha256:e7c778a498bc0294",
+      "title": "已关闭单据拒收迟到外部裁决",
+      "summary": "单据在待审期间被关闭后，外部裁决系统迟到回传的裁决被安全返回单据已关闭而不改写状态。",
+      "description": "验证关单后迟到裁决处理：单据在待审期间被关闭后，外部裁决系统仍消费在途请求回传裁决，decideTicket 安全返回 TicketClosed 且不修改关闭原因或获批状态。"
     },
     "target:witnessMinusAfterReleaseKeepsEffectIntact": {
-      "version": "sha256:f6b8938649b25de9",
-      "title": "放行后撤回依据不撤销写",
-      "summary": "单据放行后依据观察被撤回，放行的写尝试仍在。",
-      "description": "场景要求出现：某张单据已记下放行、写尝试在写边界登记着，而它依据中的观察已被撤回。由于放行时依据必须有效，撤回只能发生在放行之后。（REQ-1、REQ-3）"
+      "version": "sha256:c8c7cd905117a67a",
+      "title": "放行后原依据被负差分撤回但外部写不可逆保留",
+      "summary": "单据正式放行进入写边界后，其原观察依据遭负差分撤回，已放行写记录仍不可逆完整保留。",
+      "description": "验证观察侧负差分与效应侧不可逆性的边界分离：单据已放行并进入写边界车道，随后上游对该单据依赖的原观察位点追加负差分撤回，但单据已放行状态与写边界记录保持完好。"
     },
     "target:witnessPinnedBasisProtectedFromCompaction": {
-      "version": "sha256:32b0273959349dc2",
-      "title": "裁剪时钉住依据不受影响",
-      "summary": "有依据被钉住时裁剪照常发生，但钉住的记录一条也没裁。",
-      "description": "场景要求出现：刚执行过一次非空裁剪，此时有钉住凭据钉着观察，而所有被钉住的观察都没有被裁剪。（REQ-1）"
+      "version": "sha256:669e24dcefb59157",
+      "title": "钉住依据免受裁剪保护而未钉住位点正常裁剪",
+      "summary": "单据放行期间观察依据被钉住保护免遭回收，同时其他未钉住的历史观察被并发成功裁剪。",
+      "description": "验证钉住防裁剪隔离机制既安全又不妨碍回收：存在活跃钉住凭据且所有被钉住位点均未被裁剪的同一时刻，日志裁剪器仍能成功裁剪其他未钉住的历史观察位点。"
     },
     "target:witnessRetractedBasisClosesApprovedTicket": {
-      "version": "sha256:7138d6d0b4995f80",
-      "title": "撤回让已钉住的单据关闭",
-      "summary": "单据依据被撤回后以“依据失效”关闭，钉住凭据等待解除。",
-      "description": "场景要求出现：一张以“依据失效”关闭的单据，它依据中的某条观察已被撤回，而它先前的钉住凭据还在待解除中。这样的单据没有记下任何放行。（REQ-1）"
+      "version": "sha256:b3724b7ff564ff66",
+      "title": "批准后依据被负差分撤回导致优雅关单不放行",
+      "summary": "单据获批后其观察依据遭上游负差分撤回，放行门拒绝放行并以依据失效关闭单据。",
+      "description": "验证撤回阻断放行路径可达：单据虽然已经审批通过，但在放行前其依据位点被上游追加负差分撤回，放行门及时拦截并以依据失效关闭单据，不产生任何外部写放行。"
     },
     "target:witnessRetractedPairCompacted": {
-      "version": "sha256:d01b746a78dd5171",
-      "title": "撤回记录与观察一起裁剪",
-      "summary": "一条撤回记录和它撤回的观察都已标为已裁剪。",
-      "description": "场景要求出现：某条撤回记录和被它撤回的观察的保留状态都是已裁剪。两者的内容仍在日志里。（REQ-1、REQ-3）"
+      "version": "sha256:2d2315ca1aa1ea4c",
+      "title": "负差分撤回对成对闭合裁剪",
+      "summary": "已产生负差分撤回对的未钉住观察位点在保留期推进时被成对同时收入已裁剪集合。",
+      "description": "验证双向闭合裁剪可达：某正向观察已被负差分撤回且两者均未被钉住，后台日志裁剪器调用 compactObs 将正负撤回对成对同时回收进入 obs.compacted。"
     },
     "target:witnessStaleApprovalRejectedAfterRevision": {
-      "version": "sha256:101c099207d24564",
-      "title": "旧版批准撞上版本冲突",
-      "summary": "单据修订并重新送审后，旧版本的批准迟到，被判版本冲突。",
-      "description": "场景要求出现：裁决系统对一个低于当前版本的请求回传批准，而单据这时正是待裁决，结果为“版本冲突已拒绝”。用来确认旧版批准不会让新版本获批。（REQ-1）"
+      "version": "sha256:1a362cf484697770",
+      "title": "并发修订后待审期间滞后审批触发版本冲突",
+      "summary": "送审第 1 版后并发修订并送审第 2 版（第 2 版仍在待审未获批），滞后抵达的第 1 版批准裁决触发版本冲突。",
+      "description": "验证乐观锁防版本错配：提交方送审 v1 后并发修订并送审 v2，在 v2 仍处于待审期间外部裁决系统滞后回传 v1 批准，审批门精确返回 VersionConflict 而保护 v2 不被旧裁决误放行。"
     },
     "target:witnessTicketExpiredBeforeRelease": {
-      "version": "sha256:fb7d0838bf9fb0ce",
-      "title": "放行前超时过期",
-      "summary": "待裁决或已批准的单据超时过期关闭。",
-      "description": "场景要求出现：有一张单据以“超时过期”关闭，它没有记下放行。（REQ-1）"
+      "version": "sha256:91f301815787f517",
+      "title": "单据等待超时作废关闭",
+      "summary": "等待外部裁决或等待放行的未放行单据因超时以超时过期关闭且不产生写放行。",
+      "description": "验证超时作废路径可达：等待外部裁决或等待放行的未放行单据在超时后以 Expired 关闭且无外部写放行。"
     },
     "target:witnessTicketWithdrawnBeforeRelease": {
-      "version": "sha256:7a431d73ad057e0e",
-      "title": "放行前主动撤回",
-      "summary": "单据在起草中或待裁决时被提交方撤回。",
-      "description": "场景要求出现：有一张单据以“主动撤回”关闭。（REQ-1）"
+      "version": "sha256:2daa8922ceb479cc",
+      "title": "提交方在放行前主动撤回单据",
+      "summary": "未获批单据在草稿或待审批阶段被提交方主动撤回，以主动撤回关闭且不产生写放行。",
+      "description": "验证主动撤单关闭路径可达：意图提交方在外部裁决批准前主动撤回单据，单据以 Withdrawn 关闭且无外部写放行。"
     },
     "target:witnessTransientDisconnectDefersWithoutClosing": {
-      "version": "sha256:9380fd5ed9e95491",
-      "title": "断线时单据暂挂不关闭",
-      "summary": "上游断线时核查能力得到不可用，已批准单据列为待重连。",
-      "description": "场景要求出现：上游不在线，刚查能力得到“不可用”，且有一张仍为已批准的单据列在待重连，没有被关闭。（REQ-2）"
-    },
-    "target:witnessUnsupportedAfterPinAbortsAdmission": {
-      "version": "sha256:4cd801f38113710c",
-      "title": "钉住后改为不支持则中止准入",
-      "summary": "依据钉住后上游改为不支持，中枢中止准入并等待解除钉住。",
-      "description": "场景要求出现：刚做完一步不改业务数据的中止，单据仍为已批准、已列为待按不支持关单、不再等待准入或记放行，它的钉住凭据仍持有并列在待解除中。（REQ-2）"
+      "version": "sha256:7588db47cde8841d",
+      "title": "上游瞬断返回不可用时暂挂单据不关单",
+      "summary": "已批准单据在核查在线能力时遭遇上游瞬断（不可用），进入重连暂挂线而不以不支持或其他原因关闭。",
+      "description": "验证上游瞬断容错：单据在能力核查阶段遭遇上游会话断开返回 Unavailable，中枢将其安全暂挂于 deferredByDisconnect 等待重连，绝不将其误关闭为 Unsupported。"
     },
     "target:witnessUnsupportedOnlineClosesTicket": {
-      "version": "sha256:6664baedc1d495b7",
-      "title": "在线不支持时关单",
-      "summary": "上游在线声明不支持时，单据以“上游能力不支持”关闭。",
-      "description": "场景要求出现：上游在线且声明该写能力不支持，有一张单据以“上游能力不支持”关闭。这样的单据没有记下放行。（REQ-2）"
+      "version": "sha256:0877e349ffa7ab14",
+      "title": "上游在线声明不支持时优雅关闭单据",
+      "summary": "上游在线明确声明写能力不支持时，放行门以不支持原因关闭单据且不产生写放行。",
+      "description": "验证在线不支持关单路径可达：当上游在线并明确上报写能力不支持时，放行门将单据准确关闭为不支持状态且绝不写入放行尝试记录。"
     },
     "var:deferredByDisconnect": {
       "version": "sha256:3a0615dbd0d91d65",
-      "title": "待重连的单据",
-      "summary": "核查能力时发现上游不可用而暂挂的单据。",
-      "description": "能力核查结果为不可用，或准入后中止时能力不可用的单据列在这里。上游重新在线后才会再核查，核查结果只要不是不可用就把单据移出清单；单据依据失效关闭或超时过期时也移出清单。列在这里不代表单据已关闭。"
+      "title": "瞬断暂挂单据线",
+      "summary": "记录因上游会话暂时断开而暂挂等待重连恢复的已批准单据集合。",
+      "description": "保存上游瞬断期间核查能力返回不可用的单据集合，用于追踪单据在不被错误关单的前提下度过断线窗口，并在上游重连恢复可用后顺利继续放行。"
     },
     "var:gate": {
       "version": "sha256:d43f7f803d7d8339",
-      "title": "审批与放行单据的数据",
-      "summary": "每张单据保存一条记录，记录内容随单据所处的处境而不同。",
-      "description": "未终结的单据记着修订版本、依据、信封草稿和所处阶段（起草中、待裁决、已批准）；已放行的记着放行的写尝试和依据；已关闭的记着关闭原因和依据；已驳回的不再保留其他内容。"
+      "title": "执行断点与放行门反馈线",
+      "summary": "持久化持有写意图单据的版本、观察依据、信封草稿、送审/获批版本、已放行写尝试与关闭原因。"
     },
     "var:inflightApprovals": {
       "version": "sha256:cae49c24188a56b0",
-      "title": "在途审批请求",
-      "summary": "每次送审发出的、等外部裁决的请求，写明单据和版本。",
-      "description": "提交方送审时记下单据和当时的版本号。提交方后来修订、撤回单据或单据超时过期，旧请求都不会撤回，仍可能迟到回来；裁决系统每回传一次裁决就消费掉对应请求。"
+      "title": "在途审批请求线",
+      "summary": "存放已送审、携带预期版本号等待审批员异步裁决的单据请求集合。",
+      "description": "连接意图提交方与审批员的延迟传递线，记录每次送审时的单据标识与预期版本号；即便提交方随后修订了单据，旧版审批请求仍可能滞后抵达，用以验证乐观锁版本冲突拦截。"
     },
     "var:obs": {
       "version": "sha256:969d0d4ec7a027db",
-      "title": "观察日志的数据",
-      "summary": "保存带保留状态的日志记录和当前的钉住依据。",
-      "description": "每个位点一条日志记录：日志内容是纪元起点、正向观察或撤回记录，保留状态是仍保留或已裁剪；另记每个钉住凭据钉住的观察。裁剪只改记录的保留状态，内容仍在日志里。"
+      "title": "观察日志存储反馈线",
+      "summary": "持久化持有观察流纪元、正负差分谱系、已裁剪位点与活跃依据钉住状态。"
     },
     "var:reg": {
       "version": "sha256:844fbd03a404ddcf",
-      "title": "接入与能力登记的数据",
-      "summary": "保存在线上游声明的写能力和已安装的信封映射规则。",
-      "description": "记着哪些上游会话在线、各自声明了哪些写能力，以及已经安装的写信封映射规则。上游不在线时，查询写能力得到“不可用”；在线但没声明该能力时得到“未知”。"
+      "title": "接入与映射治理反馈线",
+      "summary": "持久化持有上游在线写能力会话与信封映射规则注册表状态。"
     },
     "var:toAdmit": {
       "version": "sha256:bdfe4bb735d5b6e8",
-      "title": "已钉住、待准入的单据与凭据",
-      "summary": "依据已钉住、等待向外部写边界申请准入的单据，带着钉住凭据和信封草稿。",
-      "description": "每项包含单据、钉住凭据和钉住依据时单据当前的信封草稿。申请准入后移出；上游改为不支持时中止、单据依据失效关闭或超时过期时也会撤下。"
+      "title": "已钉住待准入线",
+      "summary": "已完成观察依据钉住、携带钉住凭据与获批信封草稿等待外部写边界准入的传递线。",
+      "description": "连接依据钉住与写边界准入两步的传递线，携带单据标识、观察钉住凭据与获批信封草稿，保证在准入前观察依据免受日志裁剪且信封草稿不被掉包。"
     },
     "var:toCloseUnsupported": {
       "version": "sha256:4ae56816ce2d940f",
-      "title": "待按不支持关单的单据",
-      "summary": "上游在线明确声明不支持写能力、等着据此关单的单据。",
-      "description": "能力核查结果为不支持、准入前或准入后中止时发现不支持的单据列在这里。只有关单那一刻上游仍在线声明不支持才会关闭；再次核查得到别的结果、单据依据失效关闭或超时过期时移出清单。"
+      "title": "不支持待关单线",
+      "summary": "记录已确认上游在线明确声明不支持该写能力、等待执行不支持关单的单据集合。",
+      "description": "承载上游在线且明确宣告写能力不支持时转入关单流程的单据，与瞬断暂挂线严格隔离，确保只有在线明确不支持才会触发不支持关闭。"
     },
     "var:toPin": {
       "version": "sha256:29fd0665ee49d60f",
-      "title": "待钉住依据的单据",
-      "summary": "能力核查通过、等着钉住依据的单据。",
-      "description": "只有能力核查结果为可用的单据进入这里；钉住依据后移出。再次核查得到别的结果、单据依据失效关闭或超时过期时也会移出。"
+      "title": "待钉住依据单据线",
+      "summary": "已通过上游在线能力可用核查、等待向观察日志申请钉住依据的单据线。",
+      "description": "连接能力核查与依据钉住两步的顺接传递线：只有确认依据健全且上游写能力在线可用后，单据才会进入此线申请防裁剪钉住凭据。"
     },
     "var:toRecordRelease": {
       "version": "sha256:aff1615b266c59b6",
-      "title": "已准入、待记放行的单据与凭据",
-      "summary": "已获写边界准入、等待记下放行的单据，带着钉住凭据、写尝试和信封草稿。",
-      "description": "每项包含单据、钉住凭据、写尝试编号和信封草稿。记下放行或准入后中止时移出；在此之前单据不会因依据失效或超时而关闭。"
+      "title": "已准入待记放行线",
+      "summary": "已获外部写边界车道准入、携带写尝试编号与获批信封草稿等待正式记录放行的传递线。",
+      "description": "连接写边界准入与审批门记录放行两步的传递线；在最终写下放行记录前，中枢仍会复核依据健全性、能力可用性与草稿一致性，若中途失效则先将未发出尝试安全中止为未发出。"
     },
     "var:toUnpin": {
       "version": "sha256:f68b351a1ac7e1b9",
-      "title": "待解除钉住的凭据",
-      "summary": "已经用完或放弃、等中枢解除钉住的凭据。",
-      "description": "记下放行、泳道占用受阻、准入前后中止、依据失效关单或超时过期后，相应的单据与钉住凭据列在这里，等中枢到观察日志解除钉住。"
+      "title": "待解除钉住凭据线",
+      "summary": "放行收束、车道拥堵回退或异常中止后，等待向观察日志释放钉住凭据的清理线。",
+      "description": "确保无论单据成功放行、因车道阻塞暂退，还是因依据失效或不支持而中止，已申请的观察依据钉住凭据都能被及时归还，不长期阻塞日志保留期裁剪。"
     },
     "var:wb": {
       "version": "sha256:2258128a89b898c2",
-      "title": "外部写边界的数据",
-      "summary": "保存每个写尝试的角色和所处阶段。",
-      "description": "外部写边界的写尝试记录，每条有角色（某条泳道上的正常写，或针对队头的撤单）和阶段。本模块里只会出现正常写的两种阶段：已准入（占道）和未发出（不再占道）。"
+      "title": "外部写边界反馈线",
+      "summary": "持久化持有写尝试泳道、角色、屏障、终态与放弃等待状态。"
     }
   }
 }

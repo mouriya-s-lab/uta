@@ -1,96 +1,124 @@
--- @title: Retractable Observation Deltas
+-- 可撤回观测增量纯值代数：增量符号、谱系合法性、净有效观测集合、裁剪闭合与依据健全性。
+-- 精度停在无状态值代数与抵消/裁剪规律；具体位置/钉住/流身份及运行期日志状态由各契约模块持有。
 -- REQ-1
 -- REQ-3
 module retractable_delta
 
 exports
+  types
+    struct DeltaSign
   functions
-    validRetractions : (set of token) * (map token to token) -> bool;
-    netActive : (set of token) * (map token to token) * (set of token) -> set of token;
-    compactionClosed : (map token to token) * (set of token) * (set of token) * (set of token) -> bool;
-    basisSound : (set of token) * (set of token) -> bool;
-    law_doubleMinusRejected : nat * nat * nat +> bool;
+    validLineage[@P, @S] : (map @P to @S) * (map @P to nat) * (map @P to DeltaSign) * (map @P to @P) +> bool;
+    netActive : (set of token) * (map token to DeltaSign) * (map token to token) +> set of token;
+    compactionClosed : (set of token) * (set of token) * (map token to token) * (set of token) +> bool;
+    basisSound : (set of token) * (set of token) * (set of token) * (map token to DeltaSign) * (map token to token) +> bool;
     law_minusCancelsTargetOnly : nat * nat * nat +> bool;
     law_danglingPlusCompactionRejected : nat * nat +> bool;
     law_retractedBasisNeverSound : nat * nat +> bool
 
 definitions
 
+types
+  -- 增量符号：Plus=正向观测增量，Minus=撤回负向增量。
+  DeltaSign = <Plus> | <Minus>;
+
+  -- 自然数位点与流编号上的谱系快照，供不变式与反例求值检验。
+  NatLineage ::
+    streamOf   : map nat to nat       -- 位点所属观测流
+    epochOf    : map nat to nat       -- 位点所属观测纪元
+    signOf     : map nat to DeltaSign -- 位点增量符号
+    supersedes : map nat to nat       -- 负向位点指向被撤回正向位点
+  inv mk_NatLineage(so, eo, sg, sup) ==
+    validLineage[nat, nat](so, eo, sg, sup);
+
 functions
+  -- 谱系合法性：三张映射同域；撤回源恰为全部 <Minus> 且仅指向 <Plus>（禁双负复活）；同一 <Plus> 至多撤回一次；撤回不跨流不跨纪元。
   -- REQ-1
   -- REQ-3
-  validRetractions : (set of token) * (map token to token) -> bool
-  validRetractions(plus, targetOf) ==
-    rng targetOf subset plus and
-    dom targetOf inter plus = {} and
-    (forall m1, m2 in set dom targetOf & targetOf(m1) = targetOf(m2) => m1 = m2);
+  validLineage[@P, @S] : (map @P to @S) * (map @P to nat) * (map @P to DeltaSign) * (map @P to @P) +> bool
+  validLineage(streamOf, epochOf, signOf, supersedes) ==
+    dom streamOf = dom epochOf and
+    dom epochOf = dom signOf and
+    dom supersedes = { p | p in set dom signOf & signOf(p) = <Minus> } and
+    rng supersedes subset { p | p in set dom signOf & signOf(p) = <Plus> } and
+    (forall m1, m2 in set dom supersedes & supersedes(m1) = supersedes(m2) => m1 = m2) and
+    (forall m in set dom supersedes &
+      streamOf(m) = streamOf(supersedes(m)) and
+      epochOf(m) = epochOf(supersedes(m)));
 
+  -- 净有效观测集合：当前纪元中已登记为 <Plus> 且未被任何 <Minus> 撤回的位点。
   -- REQ-1
   -- REQ-3
-  netActive : (set of token) * (map token to token) * (set of token) -> set of token
-  netActive(currentPlus, targetOf, compacted) ==
-    currentPlus \ (rng targetOf union compacted);
+  netActive : (set of token) * (map token to DeltaSign) * (map token to token) +> set of token
+  netActive(liveEpochPos, signOf, supersedes) ==
+    { p | p in set liveEpochPos &
+        p in set dom signOf and
+        signOf(p) = <Plus> and
+        p not in set rng supersedes };
 
+  -- 裁剪闭合性：不裁剪被钉住位点，且撤回对在裁剪集合中双向同进同出（既不单裁 <Plus> 留悬空 <Minus>，也不单裁 <Minus> 复活已撤回 <Plus>）。
   -- REQ-1
-  compactionClosed : (map token to token) * (set of token) * (set of token) * (set of token) -> bool
-  compactionClosed(targetOf, compacted, targets, pinned) ==
+  compactionClosed : (set of token) * (set of token) * (map token to token) * (set of token) +> bool
+  compactionClosed(targets, compacted, supersedes, pinned) ==
     targets inter pinned = {} and
     let afterCmp = compacted union targets in
-      forall m in set dom targetOf &
-        (m in set afterCmp <=> targetOf(m) in set afterCmp);
+      forall m in set dom supersedes &
+        (m in set afterCmp <=> supersedes(m) in set afterCmp);
 
+  -- 依据健全性：依赖基非空，且全部落于当前净有效且未被裁剪的观测集合之内。
   -- REQ-1
   -- REQ-3
-  basisSound : (set of token) * (set of token) -> bool
-  basisSound(active, basis) ==
-    basis <> {} and basis subset active;
+  basisSound : (set of token) * (set of token) * (set of token) * (map token to DeltaSign) * (map token to token) +> bool
+  basisSound(basis, liveEpochPos, compacted, signOf, supersedes) ==
+    basis <> {} and
+    basis subset (netActive(liveEpochPos, signOf, supersedes) \ compacted);
 
-  -- REQ-1
-  law_doubleMinusRejected : nat * nat * nat +> bool
-  law_doubleMinusRejected(p, m1, m2) ==
-    let tp  = mk_token(p),
-        tm1 = mk_token(m1),
-        tm2 = mk_token(m2) in
-      validRetractions({tp}, {tm1 |-> tp}) and
-      not validRetractions({tp}, {tm1 |-> tp, tm2 |-> tm1}) and
-      not validRetractions({tp}, {tm1 |-> tp, tm2 |-> tp})
-  pre p <> m1 and p <> m2 and m1 <> m2
-  post RESULT;
-
+  -- 定律：追加指向 p1 的 <Minus> 仅精确抵消 p1，保留同代另一正向位点 p2。
   -- REQ-1
   law_minusCancelsTargetOnly : nat * nat * nat +> bool
   law_minusCancelsTargetOnly(p1, p2, m) ==
-    let tp1 = mk_token(p1),
+    let lin = mk_NatLineage(
+          {p1 |-> 1, p2 |-> 1, m |-> 1},
+          {p1 |-> 0, p2 |-> 0, m |-> 0},
+          {p1 |-> <Plus>, p2 |-> <Plus>, m |-> <Minus>},
+          {m |-> p1}
+        ),
+        tp1 = mk_token(p1),
         tp2 = mk_token(p2),
-        targetOf = {mk_token(m) |-> tp1} in
-      validRetractions({tp1, tp2}, targetOf) and
-      netActive({tp1, tp2}, targetOf, {}) = {tp2}
+        tm  = mk_token(m) in
+      lin.signOf(m) = <Minus> and
+      netActive({tp1, tp2, tm}, {tp1 |-> <Plus>, tp2 |-> <Plus>, tm |-> <Minus>}, {tm |-> tp1}) = {tp2}
   pre p1 <> p2 and p1 <> m and p2 <> m
   post RESULT;
 
+  -- 定律：单裁被撤回的 <Plus> 或单裁 <Minus> 或裁剪已钉住位点均被拒，成对裁剪未钉住撤回对时闭合通过。
   -- REQ-1
   law_danglingPlusCompactionRejected : nat * nat +> bool
   law_danglingPlusCompactionRejected(p, m) ==
-    let tp = mk_token(p),
-        tm = mk_token(m),
-        targetOf = {tm |-> tp} in
-      not compactionClosed(targetOf, {}, {tp}, {}) and
-      not compactionClosed(targetOf, {}, {tm}, {}) and
-      not compactionClosed(targetOf, {}, {tp, tm}, {tp}) and
-      compactionClosed(targetOf, {}, {tp, tm}, {})
+    let tp  = mk_token(p),
+        tm  = mk_token(m),
+        sup = {tm |-> tp} in
+      not compactionClosed({tp}, {}, sup, {}) and
+      not compactionClosed({tm}, {}, sup, {}) and
+      not compactionClosed({tp, tm}, {}, sup, {tp}) and
+      compactionClosed({tp, tm}, {}, sup, {})
   pre p <> m
   post RESULT;
 
+  -- 定律：被 <Minus> 撤回的位点纳入依据基后健全性判定恒为假，而未撤回正向位点单独成基恒为真。
   -- REQ-1
   -- REQ-3
   law_retractedBasisNeverSound : nat * nat +> bool
   law_retractedBasisNeverSound(p, m) ==
-    let tp = mk_token(p),
-        tq = mk_token(p + m + 1),
-        active = netActive({tp, tq}, {mk_token(m) |-> tp}, {}) in
-      not basisSound(active, {tp}) and
-      not basisSound(active, {tp, tq}) and
-      basisSound(active, {tq})
+    let q      = p + m + 1,
+        tp     = mk_token(p),
+        tq     = mk_token(q),
+        tm     = mk_token(m),
+        signOf = {tp |-> <Plus>, tq |-> <Plus>, tm |-> <Minus>},
+        sup    = {tm |-> tp} in
+      not basisSound({tp}, {tp, tq, tm}, {}, signOf, sup) and
+      not basisSound({tp, tq}, {tp, tq, tm}, {}, signOf, sup) and
+      basisSound({tq}, {tp, tq, tm}, {}, signOf, sup)
   pre p <> m
   post RESULT;
 

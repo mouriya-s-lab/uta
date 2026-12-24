@@ -1,4 +1,4 @@
--- @title: Effect Request Gateway
+-- 效应请求路由契约模块：统一登记可处理效应标签、幂等接纳效应请求并记录单次完成结局；端口间先后由 design/behavior 持有。
 -- REQ-1
 -- REQ-5
 module uta_hub_effectGateway
@@ -19,6 +19,7 @@ types
   SubmitVerdict = <Accepted> | <Duplicate> | <Unhandled>;
   ReqOutcome = <Completed> | <Rejected>;
 
+-- 已注册可处理效应标签、已幂等接纳的效应请求集合及单次完成结局记录。
 state Effects of
   registered : set of EffectTag
   reqs       : set of ReqId

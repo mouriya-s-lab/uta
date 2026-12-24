@@ -3,54 +3,72 @@
   "carrier": "vdm",
   "module": "uta_hub_approvalGate",
   "items": {
-    "field:tickets": {
-      "version": "sha256:bb67bd1ffb42753d",
-      "title": "单据表",
-      "summary": "以单据标识为键，保存每张单据的当前记录。",
-      "description": "同一单据标识在表中只有一条记录，该记录即它的当前状态（未终结、已放行、已关闭或已驳回之一）。"
+    "field:approvedVer": {
+      "version": "sha256:ff10ad46c6311917",
+      "title": "获批版本号表",
+      "summary": "记录已通过审批的单据及其获批版本号。",
+      "description": "单据获得批准后即登记其获批版本号，此后禁止再修订，且成为放行给外部写边界的必要前提。"
     },
-    "fn:isOpen": {
-      "version": "sha256:707b65c7e6e9286d",
-      "title": "单据是否未终结",
-      "summary": "单据未终结时返回是，已放行、已关闭或已驳回时返回否。",
-      "description": "只有未终结的单据为是；其余三种状态都属于已终结。"
+    "field:basisOf": {
+      "version": "sha256:d7778a8759d1b6b5",
+      "title": "单据观测依据表",
+      "summary": "记录每张单据当前版本所依赖的非空观测位点集合。",
+      "description": "将每张写意图单据与其决策依据的观察日志位点强绑定，便于在依据被撤回或失效前及时阻断放行。"
     },
-    "fn:openIn": {
-      "version": "sha256:77639a3172976b87",
-      "title": "单据未终结且处于指定阶段",
-      "summary": "单据未终结，且当前版本的阶段属于给定的阶段集合时返回是，否则返回否。",
-      "description": "给定的阶段集合可以包含起草中、待裁决、已批准中的任意几个。已终结的单据无论给定什么阶段集合都返回否。"
+    "field:closedReason": {
+      "version": "sha256:736ef9fd47212599",
+      "title": "单据关闭原因表",
+      "summary": "记录已结束生命周期的单据及其最终关闭原因。",
+      "description": "一旦登记关闭原因，单据进入不可逆终态，不再接受修订、提审、裁决、放行或重复关闭。"
     },
-    "fn:releasedAttempts": {
-      "version": "sha256:a8f82844c34bc778",
-      "title": "单据承接的放行写尝试",
-      "summary": "已放行的单据返回它承接的写尝试标识，其余状态返回空集合。",
-      "description": "每张已放行的单据只承接一个写尝试标识；未放行的单据（未终结、已关闭或已驳回）都返回空集合。"
+    "field:envelopeOf": {
+      "version": "sha256:372eccc2eee0e097",
+      "title": "单据绑定信封草稿表",
+      "summary": "记录每张单据当前版本所绑定的外部写信封草稿。",
+      "description": "保存经起草或最新修订确认的外部写信封草稿；最终放行移交写边界时，传入草稿必须与此记录完全一致。"
+    },
+    "field:latestVer": {
+      "version": "sha256:5abfd564d9f0b390",
+      "title": "单据最新版本号表",
+      "summary": "记录每张已起草单据当前的最新正整数版本号。",
+      "description": "单据起草时初始化为版本 1，每次修订严格递增 1，用于标识当前有效内容并检测审批裁决是否过期。"
+    },
+    "field:releasedAttempt": {
+      "version": "sha256:a5cb26c6302ae56d",
+      "title": "已放行写尝试表",
+      "summary": "记录已放行移交外部写边界的单据及其关联的写尝试标识。",
+      "description": "建立获批审批单据与外部写边界执行尝试之间的一一追溯纽带，确保每张单据至多放行一次。"
+    },
+    "field:submittedVer": {
+      "version": "sha256:107330e95f22e371",
+      "title": "待审版本号表",
+      "summary": "记录当前处于待审批状态的单据及其提交审批时的版本号。",
+      "description": "仅在单据提交审批后且尚未被修订、裁决或关闭期间存在；一旦发生修订，旧提审记录会自动清除以强制重新提审。"
     },
     "gherkin": {
-      "version": "sha256:3c94299a95010ef0",
+      "version": "sha256:0243b3b35028caa8",
       "gherkin": {
-        "feature": "执行断点与放行门",
-        "narrative": "在写意图进入外部写边界之前设置执行断点：单据先起草、再提交审批；审批结论由外部系统回传并附期望版本号，本模块核对版本号相符后才记录；只有已批准的单据才能放行，且放行草稿须与批准时绑定的草稿完全一致。",
+        "feature": "执行断点与放行门（uta_hub_approvalGate）",
+        "narrative": "仅在写意图进入外部写边界前提供调用方无关的执行断点：绑定单据版本、非空观察依据与不可变信封草稿，接收外部系统回传的继续/拒绝裁决，并锁死放行草稿一致。",
         "background": [
           {
             "keyword": "Given",
-            "text": "为每张未终结的单据保存当前修订版本、非空观察依据、信封草稿与当前阶段；已放行的单据保存写尝试与放行依据，已关闭的单据保存关闭原因与观察依据，已驳回的单据只记为已驳回；单据标识一经起草即不可再次使用"
+            "text": "执行断点为每张单据记录当前版本号、非空观察依据、绑定信封草稿，以及待审、获批、已放行写尝试和关闭原因"
           }
         ],
         "rules": [
           {
-            "id": "draft-and-revise-versions",
-            "title": "起草从第 1 版开始，只有未批准且未终结的单据可以修订",
-            "description": "修订使版本号加 1 并回到起草中，原先的提交随之失效，需要重新提交审批。已批准或已终结的单据不能修订。",
+            "id": "ticket-state-invariant",
+            "title": "单据版本、非空依据、绑定位点与放行关闭状态始终保持一致",
+            "description": "每张已起草单据必有正整数版本、非空观测依据与信封草稿；待审与获批版本必须等于当前最新版本且彼此互斥；已放行写尝试跨单据唯一，且单据已放行当且仅当关闭为「已放行执行」。",
             "sourceKeys": [
-              "op:draftTicket",
-              "op:reviseTicket"
+              "inv:state",
+              "op:draftTicket"
             ],
             "scenarios": [
               {
                 "id": "draft-new-ticket",
-                "title": "以非空观察依据起草新单据",
+                "title": "以非空观测依据起草全新写意图单据",
                 "kind": "behavior",
                 "tags": [
                   "起草"
@@ -58,15 +76,15 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据标识 t1 从未被使用，且观察依据非空"
+                    "text": "单据标识 t1 尚未使用，且传入的观测依据集合非空"
                   },
                   {
                     "keyword": "When",
-                    "text": "携带观察依据与信封草稿起草单据 t1"
+                    "text": "携带观测依据与信封草稿起草单据 t1"
                   },
                   {
                     "keyword": "Then",
-                    "text": "t1 为第 1 版、处于起草中，并记下观察依据与信封草稿"
+                    "text": "t1 初始化为第 1 版，并锁定其观测依据集合与信封草稿"
                   }
                 ],
                 "sourceKeys": [
@@ -74,34 +92,45 @@
                 ]
               },
               {
-                "id": "draft-reject-reused-ticket-id",
-                "title": "单据标识已被使用过时拒绝再次起草",
+                "id": "draft-reject-empty-basis",
+                "title": "观测依据为空或单据标识重复时拒绝起草",
                 "kind": "refusal",
                 "tags": [
-                  "标识占用"
+                  "非空依据"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据标识 t1 已被起草过，无论它之后处于何种状态"
+                    "text": "传入空的观测依据集合，或单据标识 t1 已被占用"
                   },
                   {
                     "keyword": "When",
-                    "text": "再次尝试起草单据 t1"
+                    "text": "尝试起草写意图单据"
                   },
                   {
                     "keyword": "Then",
-                    "text": "调用被拒绝，原有单据记录不变"
+                    "text": "调用被契约拒绝，不创建无依据或冲突单据"
                   }
                 ],
                 "sourceKeys": [
                   "op:draftTicket",
-                  "state:Tickets"
+                  "inv:state"
                 ]
-              },
+              }
+            ]
+          },
+          {
+            "id": "revise-invalidates-pending-submission",
+            "title": "未获批单据可修订升级版本，且修订自动撤销旧版待审状态",
+            "description": "修订使版本号严格加 1 并替换观测依据与信封草稿，同时清除既有待审标记，强制外部裁决系统只对新版本表态。",
+            "sourceKeys": [
+              "op:reviseTicket",
+              "op:submitTicket"
+            ],
+            "scenarios": [
               {
-                "id": "revise-pending-returns-to-drafting",
-                "title": "待裁决的单据修订后升为第 2 版并回到起草中",
+                "id": "submit-and-revise",
+                "title": "已送审单据在获批前被修订时版本递增且旧送审失效",
                 "kind": "behavior",
                 "tags": [
                   "版本演进"
@@ -109,29 +138,29 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据 t1 为第 1 版，处于待裁决"
+                    "text": "单据 t1 当前为第 1 版且处于待审状态，尚未获批、尚未关闭"
                   },
                   {
                     "keyword": "When",
-                    "text": "携带新的非空观察依据与信封草稿修订单据 t1"
+                    "text": "携带新的非空观测依据与信封草稿修订单据 t1"
                   },
                   {
                     "keyword": "Then",
-                    "text": "t1 变为第 2 版，观察依据与信封草稿换为新值，阶段回到起草中"
+                    "text": "t1 的最新版本号递增为第 2 版并更新依据与信封草稿"
                   },
                   {
                     "keyword": "And",
-                    "text": "第 1 版的提交随之失效，第 2 版需重新提交审批"
+                    "text": "第 1 版的待审标记被自动撤销，需重新提审第 2 版"
                   }
                 ],
                 "sourceKeys": [
-                  "op:reviseTicket",
-                  "op:submitTicket"
+                  "op:submitTicket",
+                  "op:reviseTicket"
                 ]
               },
               {
-                "id": "revise-refused-after-approval",
-                "title": "已批准或已终结的单据不能修订",
+                "id": "forbid-revise-after-approval",
+                "title": "已获批或已关闭的单据禁止再修订或重复提审",
                 "kind": "refusal",
                 "tags": [
                   "批后锁定"
@@ -139,87 +168,37 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据 t1 已批准、已放行、已关闭或已驳回"
+                    "text": "单据 t1 已获得批准或已进入关闭终态"
                   },
                   {
                     "keyword": "When",
-                    "text": "尝试修订单据 t1"
+                    "text": "尝试修订单据 t1 或再次提交审批"
                   },
                   {
                     "keyword": "Then",
-                    "text": "调用被拒绝，批准内容与终结状态不被改动"
+                    "text": "调用被契约拒绝，确保获批内容与终态不可被修改"
                   }
                 ],
                 "sourceKeys": [
-                  "op:reviseTicket"
+                  "op:reviseTicket",
+                  "op:submitTicket"
                 ]
               }
             ]
           },
           {
-            "id": "submit-and-ruling",
-            "title": "只有起草中的当前版本可以提交，裁决须与待裁决的版本号相符",
-            "description": "批准使单据进入已批准，此后可以放行；驳回使单据转为已驳回，不再推进。单据已终结时，拒收迟到的裁决；未终结的单据在期望版本号与当前版本号不符、或不在待裁决时，报版本冲突。两种被拒的回传都不改变任何状态。",
+            "id": "optimistic-version-ruling",
+            "title": "外部裁决按期望版本与关单状态校验：已关闭拒收，版本匹配落盘，失配报冲突",
+            "description": "外部系统回传批准或驳回时须声明所审版本号；单据已关闭时返回「单据已关闭拒收迟到裁决」，未关闭且版本匹配时生效，否则返回版本冲突且原状态不变。",
             "sourceKeys": [
-              "op:submitTicket",
               "op:decideTicket",
-              "type:Ruling",
-              "type:DecideVerdict"
+              "type:DecideVerdict",
+              "type:Ruling"
             ],
             "scenarios": [
               {
-                "id": "submit-draft-for-ruling",
-                "title": "起草中的当前版本提交审批后进入待裁决",
-                "kind": "behavior",
-                "tags": [
-                  "提交审批"
-                ],
-                "steps": [
-                  {
-                    "keyword": "Given",
-                    "text": "单据 t1 为第 1 版，处于起草中"
-                  },
-                  {
-                    "keyword": "When",
-                    "text": "提交单据 t1"
-                  },
-                  {
-                    "keyword": "Then",
-                    "text": "t1 的第 1 版进入待裁决，版本号、观察依据与信封草稿不变"
-                  }
-                ],
-                "sourceKeys": [
-                  "op:submitTicket"
-                ]
-              },
-              {
-                "id": "submit-refused-when-not-drafting",
-                "title": "非起草中的单据不能再次提交",
-                "kind": "refusal",
-                "tags": [
-                  "重复提交"
-                ],
-                "steps": [
-                  {
-                    "keyword": "Given",
-                    "text": "单据 t1 已待裁决、已批准或已终结"
-                  },
-                  {
-                    "keyword": "When",
-                    "text": "再次提交单据 t1"
-                  },
-                  {
-                    "keyword": "Then",
-                    "text": "调用被拒绝"
-                  }
-                ],
-                "sourceKeys": [
-                  "op:submitTicket"
-                ]
-              },
-              {
-                "id": "ruling-approved-matching-version",
-                "title": "期望版本号与待裁决版本相符时记录批准",
+                "id": "ruling-approved",
+                "title": "期望版本与当前待审版本一致时记录「批准」",
                 "kind": "behavior",
                 "tags": [
                   "外部裁决"
@@ -227,30 +206,28 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据 t1 为第 1 版，处于待裁决"
+                    "text": "单据 t1 未关闭、未获批，正以第 1 版处于待审状态"
                   },
                   {
                     "keyword": "When",
-                    "text": "外部裁决系统以期望版本 1 回传批准"
+                    "text": "外部裁决系统对 t1 的第 1 版回传「批准」"
                   },
                   {
                     "keyword": "Then",
-                    "text": "返回「裁决已记录」，t1 进入已批准"
+                    "text": "返回「裁决已记录」，清除待审标记并将获批版本锁定为第 1 版"
                   },
                   {
                     "keyword": "And",
-                    "text": "t1 仍未终结，等待放行"
+                    "text": "单据保持未关闭，等待放行核验"
                   }
                 ],
                 "sourceKeys": [
-                  "op:decideTicket",
-                  "type:Ruling",
-                  "type:DecideVerdict"
+                  "op:decideTicket"
                 ]
               },
               {
-                "id": "ruling-rejected-matching-version",
-                "title": "期望版本号与待裁决版本相符时记录驳回并转为已驳回",
+                "id": "ruling-rejected",
+                "title": "期望版本与当前待审版本一致时记录「驳回」并关闭单据",
                 "kind": "behavior",
                 "tags": [
                   "外部裁决"
@@ -258,71 +235,65 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据 t1 为第 1 版，处于待裁决"
+                    "text": "单据 t1 未关闭、未获批，正以第 1 版处于待审状态"
                   },
                   {
                     "keyword": "When",
-                    "text": "外部裁决系统以期望版本 1 回传驳回"
+                    "text": "外部裁决系统对 t1 的第 1 版回传「驳回」"
                   },
                   {
                     "keyword": "Then",
-                    "text": "返回「裁决已记录」，t1 转为已驳回"
-                  },
-                  {
-                    "keyword": "And",
-                    "text": "t1 不能再修订、提交、放行或关闭"
+                    "text": "返回「裁决已记录」，清除待审标记并将单据关闭为「审批驳回」"
                   }
                 ],
                 "sourceKeys": [
-                  "op:decideTicket",
-                  "type:Ruling"
+                  "op:decideTicket"
                 ]
               },
               {
                 "id": "ruling-version-conflict",
-                "title": "未终结的单据在期望版本号不符或不在待裁决时报版本冲突",
+                "title": "单据已被修订、未提审或已获批时，滞后裁决被拒为版本冲突",
                 "kind": "behavior",
                 "tags": [
-                  "版本冲突"
+                  "乐观锁冲突"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据 t1 未终结，且尚在起草中或已批准；或单据 t1 处于待裁决，但当前版本号与期望版本号不符"
+                    "text": "单据 t1 尚未关闭，但当前未处于待审状态、待审版本不等于期望版本，或已经获批"
                   },
                   {
                     "keyword": "When",
-                    "text": "外部裁决系统回传批准或驳回，并附期望版本号"
+                    "text": "外部裁决系统携带过时期望版本回传批准或驳回"
                   },
                   {
                     "keyword": "Then",
-                    "text": "返回「版本冲突已拒绝」，单据状态保持不变"
+                    "text": "返回「版本冲突已拒绝」，待审、获批与关闭状态均保持不变"
                   }
                 ],
                 "sourceKeys": [
-                  "op:decideTicket",
-                  "type:DecideVerdict"
+                  "op:decideTicket"
                 ]
               },
               {
-                "id": "ruling-after-termination-rejected",
-                "title": "单据已终结后迟到的裁决被拒收",
+                "id": "ruling-ticket-closed",
+                "title": "单据已关闭后迟到抵达的外部裁决被安全拒收为「单据已关闭」",
                 "kind": "behavior",
                 "tags": [
-                  "迟到裁决"
+                  "迟到裁决拦截"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据 t1 已放行、已关闭或已驳回"
+                    "text": "单据 t1 已因撤回、超时、依据失效、不支持或已放行而进入关闭终态"
                   },
                   {
                     "keyword": "When",
-                    "text": "外部裁决系统迟到回传对 t1 的批准或驳回"
+                    "text": "外部裁决系统迟到回传对 t1 的批准或驳回裁决"
                   },
                   {
                     "keyword": "Then",
-                    "text": "返回「单据已终结，拒收迟到裁决」，单据状态保持不变"
+                    "text": "返回「单据已关闭拒收迟到裁决」，单据关闭原因与全部状态保持不变"
                   }
                 ],
                 "sourceKeys": [
@@ -333,37 +304,34 @@
             ]
           },
           {
-            "id": "release-exact-draft-once",
-            "title": "放行须与批准时的草稿完全一致，且一个写尝试只承接一张单据",
-            "description": "只有已批准的单据可以放行。放行草稿与批准时绑定的草稿不一致，或写尝试已被其他单据承接时，调用被拒绝。放行后单据转为已放行，即已终结，不能再次放行。",
+            "id": "release-locks-exact-draft",
+            "title": "放行前必须核对信封草稿丝毫不差，且每张单据至多放行一次",
+            "description": "杜绝批后掉包信封草稿，也禁止对同一单据二次放行或经普通关单接口伪造「已放行执行」与「审批驳回」。",
             "sourceKeys": [
               "op:recordRelease",
+              "op:closeTicket",
               "inv:state"
             ],
             "scenarios": [
               {
                 "id": "release-exact-draft-ok",
-                "title": "草稿一致且写尝试未被占用时记录放行",
+                "title": "携带与获批版本完全一致的信封草稿记录唯一放行",
                 "kind": "behavior",
                 "tags": [
-                  "记录放行"
+                  "放行闭环"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据 t1 已批准，绑定信封草稿 D1，且写尝试标识 a1 未被任何单据承接"
+                    "text": "单据 t1 已获批、尚未关闭、尚未放行，绑定了目标信封草稿"
                   },
                   {
                     "keyword": "When",
-                    "text": "携带相同的草稿 D1 与写尝试标识 a1 记录放行"
+                    "text": "携带相同的信封草稿与写尝试标识 a1 记录放行"
                   },
                   {
                     "keyword": "Then",
-                    "text": "t1 转为已放行，承接写尝试 a1"
-                  },
-                  {
-                    "keyword": "And",
-                    "text": "t1 保留批准时的观察依据"
+                    "text": "登记 t1 关联的写尝试 a1，并同步将 t1 关闭为「已放行执行」"
                   }
                 ],
                 "sourceKeys": [
@@ -372,7 +340,7 @@
               },
               {
                 "id": "release-reject-tampered-draft",
-                "title": "放行草稿与批准时不一致时拒绝放行",
+                "title": "放行草稿与获批绑定草稿不一致时被契约拒绝",
                 "kind": "refusal",
                 "tags": [
                   "防草稿掉包"
@@ -380,15 +348,15 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据 t1 已批准，绑定信封草稿 D1"
+                    "text": "单据 t1 已获批并绑定信封草稿 D1"
                   },
                   {
                     "keyword": "When",
-                    "text": "携带不同的草稿 D2 记录放行"
+                    "text": "尝试携带被篡改的信封草稿 D2（D2 ≠ D1）调用记录放行"
                   },
                   {
                     "keyword": "Then",
-                    "text": "调用被拒绝，t1 仍为已批准，不承接任何写尝试"
+                    "text": "调用被契约拒绝，不记录写尝试也不关闭单据"
                   }
                 ],
                 "sourceKeys": [
@@ -396,121 +364,29 @@
                 ]
               },
               {
-                "id": "release-reject-reused-attempt",
-                "title": "同一写尝试标识不能被第二张单据承接",
+                "id": "close-forbids-spoofing-release-or-reject",
+                "title": "通用关单入口允许依据失效/不支持/撤回/过期关单，但禁止伪造「已放行」或「审批驳回」",
                 "kind": "refusal",
                 "tags": [
-                  "写尝试唯一"
+                  "终态隔离"
                 ],
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "单据 t1 已放行并承接写尝试 a1，单据 t2 已批准且绑定草稿 D1"
+                    "text": "单据 t1 已存在且尚未关闭"
                   },
                   {
                     "keyword": "When",
-                    "text": "为 t2 携带相同的草稿 D1，并记录与 t1 相同的写尝试标识 a1"
+                    "text": "尝试经通用关单端口传入「已放行执行」或「审批驳回」作为关闭原因"
                   },
                   {
                     "keyword": "Then",
-                    "text": "调用被拒绝，t2 仍为已批准"
-                  }
-                ],
-                "sourceKeys": [
-                  "op:recordRelease",
-                  "inv:state"
-                ]
-              },
-              {
-                "id": "release-refused-before-approval",
-                "title": "未批准的单据不能放行",
-                "kind": "refusal",
-                "tags": [
-                  "批前不放行"
-                ],
-                "steps": [
-                  {
-                    "keyword": "Given",
-                    "text": "单据 t1 仍在起草中或待裁决"
-                  },
-                  {
-                    "keyword": "When",
-                    "text": "尝试记录 t1 的放行"
-                  },
-                  {
-                    "keyword": "Then",
-                    "text": "调用被拒绝"
-                  }
-                ],
-                "sourceKeys": [
-                  "op:recordRelease"
-                ]
-              }
-            ]
-          },
-          {
-            "id": "close-only-with-non-release-reasons",
-            "title": "未终结的单据可按四种非放行原因关闭，放行与驳回不经关闭产生",
-            "description": "关闭只登记主动撤回、超时过期、上游能力不支持、依据失效之一，并保留关闭时的观察依据；已终结的单据不能再关闭。",
-            "sourceKeys": [
-              "op:closeTicket",
-              "type:CloseReason"
-            ],
-            "scenarios": [
-              {
-                "id": "close-open-ticket-with-reason",
-                "title": "未终结的单据按原因关闭并保留观察依据",
-                "kind": "behavior",
-                "tags": [
-                  "关闭"
-                ],
-                "steps": [
-                  {
-                    "keyword": "Given",
-                    "text": "单据 t1 处于起草中、待裁决或已批准，且未终结"
-                  },
-                  {
-                    "keyword": "When",
-                    "text": "以主动撤回、超时过期、上游能力不支持或依据失效之一关闭 t1"
-                  },
-                  {
-                    "keyword": "Then",
-                    "text": "t1 转为已关闭，记录该原因与关闭时的观察依据"
-                  },
-                  {
-                    "keyword": "And",
-                    "text": "原先的阶段随之结束"
+                    "text": "调用被契约拒绝；这两类终态只能分别由放行端口与审批裁决端口产生"
                   }
                 ],
                 "sourceKeys": [
                   "op:closeTicket",
                   "type:CloseReason"
-                ]
-              },
-              {
-                "id": "close-refused-after-termination",
-                "title": "已终结的单据不能再关闭",
-                "kind": "refusal",
-                "tags": [
-                  "终结锁定"
-                ],
-                "steps": [
-                  {
-                    "keyword": "Given",
-                    "text": "单据 t1 已放行、已关闭或已驳回"
-                  },
-                  {
-                    "keyword": "When",
-                    "text": "尝试关闭单据 t1"
-                  },
-                  {
-                    "keyword": "Then",
-                    "text": "调用被拒绝，原有状态不变"
-                  }
-                ],
-                "sourceKeys": [
-                  "op:closeTicket",
-                  "state:Tickets"
                 ]
               }
             ]
@@ -519,135 +395,98 @@
       }
     },
     "inv:state": {
-      "version": "sha256:e4d17928d67de958",
-      "title": "写尝试在单据间不重复",
-      "summary": "同一写尝试标识不会同时承接两张单据的放行。",
-      "description": "任意两张不同的单据，只要都已放行，其承接的写尝试标识就不相同。放行操作在写入前核对这一规则，因此一个写尝试至多对应一张单据的放行。"
+      "version": "sha256:bd0bc8f9261f0a2c",
+      "title": "版本同步、非空依据、写尝试单射与放行闭环不变量",
+      "summary": "保证单据版本、非空依据与信封草稿同域，提审/获批/关闭状态互斥一致，放行写尝试跨单据单射，且放行与「已放行执行」终态互为充要。",
+      "description": "同时维护全部结构底线：最新版本号、观测依据与信封草稿三表严格同域，且每张单据观测依据非空；待审版本号表与获批版本号表均隶属已起草单据且版本号等于当前最新版本；待审表与获批表、关闭原因表分别互斥；已放行写尝试仅属已获批单据且跨单据唯一（不同单据不得共用同一写尝试标识）；单据已放行当且仅当关闭原因为「已放行执行」；关闭原因为「审批驳回」的单据绝不处于已获批表。"
     },
     "module": {
-      "version": "sha256:54c3765047b8a2b6",
+      "version": "sha256:ac2cc9da5e19343b",
       "title": "执行断点与放行门",
-      "summary": "在写意图进入外部写边界之前设置执行断点，按期望版本号接收外部审批的裁决，并保证放行草稿与批准时一致（REQ-1、REQ-2）。",
-      "description": "本模块只管理单据从起草到放行或关闭的过程，不产生审批结论：审批结论由外部系统回传，本模块核对期望版本号后才接收。正常路径依次经历起草中、待裁决、已批准三个阶段，然后放行；审批驳回则转为已驳回。未终结的单据在任何阶段都可以被关闭。已放行、已关闭、已驳回的单据统称已终结，不能再推进。放行时草稿必须与批准时绑定的草稿完全一致，且同一写尝试只能承接一张单据的放行。"
+      "summary": "仅在 UTA 内提供写意图进入外部写边界前的执行断点（绑定单据版本、非空观察依据与信封草稿，接收外部系统回传的继续/拒绝裁决，锁死放行草稿一致），不实现外部审批系统本身（REQ-1、REQ-2）。"
     },
     "op:closeTicket": {
-      "version": "sha256:bb25e2143345243f",
-      "title": "以指定原因关闭单据",
-      "summary": "对仍未终结的单据登记四种非放行原因之一，使其转为已关闭。",
-      "description": "调用前提：单据已登记且未终结。结果承诺：单据转为已关闭，记录关闭原因与关闭时的观察依据，原先的阶段随之结束。关闭原因只能是主动撤回、超时过期、上游能力不支持、依据失效之一；放行与驳回不经由此操作产生。（REQ-1）"
+      "version": "sha256:337d9001c44e6d34",
+      "title": "关闭未放行单据",
+      "summary": "以撤回、过期、能力不支持或依据失效等原因关闭未终结单据，并清除残留待审状态。",
+      "description": "要求单据已存在且尚未关闭，且关闭原因不得为「已放行执行」或「审批驳回」（这两类终态只能分别经由放行与审批裁决入口写入）。执行后登记关闭原因并撤销其待审标记。"
     },
     "op:decideTicket": {
-      "version": "sha256:be2cd0812dff4c3a",
-      "title": "按期望版本记录裁决",
-      "summary": "单据已终结则拒收回传的裁决；仍待裁决且期望版本号相符则记录批准或驳回；其余情形报版本冲突。",
-      "description": "调用前提：单据已登记。结果承诺：若单据已终结，返回「单据已终结，拒收迟到裁决」，状态不变。若单据未终结、正处于待裁决，且回传的期望版本号与当前版本号相同，则返回「裁决已记录」：批准时阶段改为已批准，单据仍未终结；驳回时单据转为已驳回。其余情形（尚在起草中、已批准，或版本号不符）返回「版本冲突已拒绝」，不改变任何状态。（REQ-1）"
+      "version": "sha256:35291544385f5240",
+      "title": "按期望版本接收外部审批裁决",
+      "summary": "已关闭单据返回单据已关闭；未关闭且待审版本精确匹配时记录批准或驳回，否则报版本冲突并保持状态不变。",
+      "description": "要求单据已起草。若单据已关闭，返回「单据已关闭拒收迟到裁决」且状态不变；若未关闭且正以期望版本待审且尚未获批，清除待审标记并返回「裁决已记录」——裁决为「批准」时登记获批版本，裁决为「驳回」时关闭为「审批驳回」；其余未提审、版本不一致或已获批情形返回「版本冲突已拒绝」且不修改任何状态。"
     },
     "op:draftTicket": {
-      "version": "sha256:f4471cafb5b99e0e",
-      "title": "起草单据",
-      "summary": "为一个从未使用过的单据标识登记第 1 版，处于起草中，并记下非空观察依据与信封草稿。",
-      "description": "调用前提：该单据标识尚未被任何单据使用，且观察依据非空。结果承诺：单据从第 1 版起草中开始，记下观察依据与信封草稿。调用被拒绝时，已有单据不受影响。（REQ-1、REQ-2）"
+      "version": "sha256:fe886695d98cde45",
+      "title": "起草写意图单据",
+      "summary": "以版本号 1 创建一张全新写意图单据，绑定非空观测依据集合与初始信封草稿。",
+      "description": "要求单据标识尚未使用且传入的观测依据集合非空。执行后初始化该单据版本号为 1，并登记其观测依据集合与绑定的外部写信封草稿。"
     },
     "op:recordRelease": {
-      "version": "sha256:804c70ebc488905f",
-      "title": "记录放行写尝试",
-      "summary": "为已批准的单据记录唯一的放行写尝试，并使其转为已放行。",
-      "description": "调用前提：单据已批准且未终结；放行草稿与批准时绑定的草稿完全相同；该写尝试标识未被任何其他单据承接。结果承诺：单据转为已放行，承接该写尝试标识，并保留批准时的观察依据。已放行即已终结，同一单据不会被放行两次。（REQ-1、REQ-2）"
+      "version": "sha256:bfacacd05e03d047",
+      "title": "核对草稿并记录唯一放行",
+      "summary": "在确认信封草稿与获批版本完全一致且写尝试标识未被占用后，记录关联写尝试并将单据关闭为「已放行执行」。",
+      "description": "要求单据已获批、尚未关闭、尚未放行，写尝试标识未归属任何其他单据，且拟交予外部写边界的信封草稿与单据当前绑定的信封草稿严格一致，彻底杜绝批后篡改与多单共享同一写尝试。满足后登记关联写尝试并同步将关闭原因记为「已放行执行」。"
     },
     "op:reviseTicket": {
-      "version": "sha256:adfe23a3f186b628",
-      "title": "修订未批准的单据",
-      "summary": "把起草中或待裁决的单据升为下一版本，换入新的观察依据与信封草稿，并回到起草中。",
-      "description": "调用前提：单据已登记、尚未终结，且阶段为起草中或待裁决；已批准的单据不得修订。新的观察依据须非空。结果承诺：版本号加 1，观察依据与信封草稿换为新值，阶段回到起草中；原先的提交随之失效，新版本需重新提交审批。（REQ-1、REQ-2）"
+      "version": "sha256:67990edcb4858872",
+      "title": "修订未获批单据",
+      "summary": "为尚未获批且未关闭的单据递增版本号、更新观测依据与信封草稿，并自动撤销旧待审状态。",
+      "description": "要求单据已存在、尚未关闭、尚未获批，且新的观测依据集合非空。执行后将单据版本号加 1，替换为最新观测依据与信封草稿，同时移除该单据的待审登记，强制对新版本重新提审。"
     },
     "op:submitTicket": {
-      "version": "sha256:53b782be78a22b2d",
-      "title": "提交当前版本待裁决",
-      "summary": "把起草中的当前版本提交审批，使其进入待裁决。",
-      "description": "调用前提：单据已登记，且阶段为起草中。结果承诺：当前版本进入待裁决，版本号、观察依据与信封草稿保持不变。（REQ-1）"
+      "version": "sha256:af0d05701fd3fcd7",
+      "title": "提审当前版本单据",
+      "summary": "将尚未关闭、未在待审中且未获批的单据按当前最新版本送入待审状态。",
+      "description": "要求单据已存在、尚未关闭、当前不在待审表中且尚未获批。执行后将其当前最新版本号记入待审版本号表，等待审批裁决。"
     },
     "state:Tickets": {
-      "version": "sha256:df14620c3a22061f",
+      "version": "sha256:b663024d707c1843",
       "title": "审批单据状态",
-      "summary": "保存审批门内每个单据标识对应的单据记录。",
-      "description": "单据一经起草即登记，之后不再删除，只通过本模块的操作改变其状态；每张单据在任一时刻只处于一种状态。"
+      "summary": "保存每张单据的最新版本、观测依据、绑定信封草稿，以及提审、获批、放行与关闭记录。",
+      "description": "完整维护审批门内全部单据的版本演进与状态收敛，作为防版本错批与防放行篡改的核心状态载体。"
     },
     "type:CloseReason": {
-      "version": "sha256:f934976052d68c15",
-      "title": "关闭原因",
-      "summary": "说明一张未放行的单据被关闭的原因，只有四种。",
-      "description": "四种原因分别是主动撤回、超时过期、上游能力不支持、依据失效。放行与驳回不属于关闭原因：放行由放行操作产生，驳回由裁决产生。",
+      "version": "sha256:acab08a88294608c",
+      "title": "单据关闭原因",
+      "summary": "标识一张审批单据终止生命周期的具体业务原因。",
+      "description": "区分正常放行完成、审批驳回终止，以及主动撤回、超时过期、上游能力不支持、观测依据失效等各类非放行关闭情形。",
       "quotes": {
         "Withdrawn": "主动撤回",
+        "DecisionRejected": "审批驳回",
         "Expired": "超时过期",
         "Unsupported": "上游能力不支持",
-        "BasisLost": "依据失效"
+        "BasisLost": "观测依据失效",
+        "Released": "已放行执行"
       }
-    },
-    "type:ClosedTicket": {
-      "version": "sha256:c1c09cf5cc87ae57",
-      "title": "已关闭单据记录",
-      "summary": "已关闭单据保存关闭原因与关闭时所据的观察依据。",
-      "description": "观察依据在关闭时从当前版本带入并保留。已关闭单据已终结，不能再推进。"
     },
     "type:DecideVerdict": {
       "version": "sha256:9878dacc0ec86c83",
-      "title": "裁决回传结果",
-      "summary": "说明一次裁决回传是被记录，是因单据未终结但版本号不符或不在待裁决而报版本冲突，还是因单据已终结而被拒收。",
-      "description": "裁决已记录表示单据正处于待裁决，且期望版本号与当前版本号相同。版本冲突表示单据未终结，且期望版本号与当前版本号不符，或单据当前不在待裁决阶段（尚在起草中，或已批准）。单据已终结表示单据已放行、已关闭或已驳回，此时迟到的裁决被拒收，结果标签为「单据已终结，拒收迟到裁决」。两种被拒的回传都不改变单据的任何状态。",
+      "title": "裁决落盘判定",
+      "summary": "反馈一次外部审批裁决回传是成功落盘、因版本失配被拒，还是因单据已关闭而拒收。",
+      "description": "防止外部裁决系统对已被修订、未提审、已获批或已关闭的单据造成状态污染，冲突或已关闭时均保持原状态不变。",
       "quotes": {
         "Recorded": "裁决已记录",
         "VersionConflict": "版本冲突已拒绝",
-        "TicketClosed": "单据已终结，拒收迟到裁决"
+        "TicketClosed": "单据已关闭拒收迟到裁决"
       }
-    },
-    "type:OpenStage": {
-      "version": "sha256:5aef9df4e5bf9efa",
-      "title": "当前版本的阶段",
-      "summary": "未终结单据的当前版本停在起草中、待裁决或已批准之一。",
-      "description": "起草中表示尚未提交审批；待裁决表示已提交，等待审批结论；已批准表示审批已通过，等待放行。修订会使版本号加 1 并回到起草中。",
-      "quotes": {
-        "Drafting": "起草中",
-        "Submitted": "待裁决",
-        "Approved": "已批准"
-      }
-    },
-    "type:OpenTicket": {
-      "version": "sha256:debaa05195c5e91f",
-      "title": "未终结单据记录",
-      "summary": "未终结单据保存当前修订版本、观察依据、信封草稿与当前阶段。",
-      "description": "修订版本从第 1 版开始，每次修订加 1。观察依据是当前版本所依据的观察位点集合，起草与修订时都必须非空。信封草稿是拟交给外部写边界的内容。阶段只描述当前版本。"
-    },
-    "type:ReleasedTicket": {
-      "version": "sha256:06d31d0e115b4be6",
-      "title": "已放行单据记录",
-      "summary": "已放行单据保存承接放行的写尝试标识与放行所据的观察依据。",
-      "description": "观察依据沿用批准时的依据集合。已放行单据已终结，不能再修订、提交、裁决、关闭或再次放行。"
     },
     "type:Ruling": {
       "version": "sha256:31262fa0c175b5ab",
-      "title": "审批裁决",
-      "summary": "外部审批的结论只有两种：批准或驳回。",
-      "description": "批准使待裁决的单据进入已批准，单据仍未终结，等待放行；驳回使单据转为已驳回，不再推进。两种结论都只在回传的期望版本号与待裁决版本号相符时生效。",
+      "title": "审批裁决意见",
+      "summary": "表示操作员或审批机制对提审单据做出的批准或驳回决定。",
+      "description": "二元裁决结果，决定单据进入待放行状态还是立即以审批驳回原因关闭。",
       "quotes": {
-        "Approved": "已批准",
+        "Approved": "批准",
         "Rejected": "驳回"
-      }
-    },
-    "type:Ticket": {
-      "version": "sha256:a6d6408fd6507b6e",
-      "title": "单据状态",
-      "summary": "一张单据任一时刻只处于未终结、已放行、已关闭、已驳回四种状态之一。",
-      "description": "未终结的单据按所处阶段决定能做什么：起草中或待裁决时可以修订，起草中时可以提交审批，待裁决时可以回传裁决（期望版本号须相符），已批准时可以放行；任何阶段都可以关闭。已放行、已关闭、已驳回三者都属于已终结，不能再推进。",
-      "quotes": {
-        "Declined": "已驳回"
       }
     },
     "type:TicketId": {
       "version": "sha256:7b54ae0a794023fd",
-      "title": "单据标识",
-      "summary": "唯一标识一张写意图单据，从起草到放行或关闭始终指向同一张单据。",
-      "description": "同一标识只能用于起草一次；起草之后，修订、提交审批、回传裁决、放行与关闭都凭它找到这张单据。"
+      "title": "审批单据标识",
+      "summary": "唯一标识一张待审批与放行的写意图单据。",
+      "description": "用于贯穿起草、修订、提审、审批裁决、放行移交与关闭全生命周期的单据身份标识。"
     }
   }
 }

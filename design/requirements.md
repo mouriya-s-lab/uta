@@ -1,22 +1,22 @@
 # 需求
 
 - REQ-1 旧设计的核心抽象成组合子值树 + 五个 fold + 可撤回代数 + 两个类型宇宙 + HPC 段视图，核心是alice的代码一定是ai写，用抽象锁死ai代码不破坏边界，并且这种类型容易构造各种不同的时点做注入，因为本质上是任意位置的副作用消费
-  - "组合子值树 + 五个 fold + 可撤回代数 + 两个类型宇宙 + HPC 段视图": theory, contract, behavior
-  - "用抽象锁死ai代码不破坏边界": structure, theory, contract, behavior
-  - "构造各种不同的时点做注入，因为本质上是任意位置的副作用消费": theory, contract, behavior
+  - 「组合子值树 + 五个 fold + 可撤回代数 + 两个类型宇宙 + HPC 段视图」：理论、契约、接线
+  - 「用抽象锁死ai代码不破坏边界」：结构、理论、契约、接线
+  - 「构造各种不同的时点做注入，因为本质上是任意位置的副作用消费」：理论、契约、接线
 - REQ-2 上游是各提供商的实际api接入点，并转换为信封（可写对象）和数据源（只读对象），并通过转换或闭包函数处理信封构造、特殊字段处理（比如不单独划商品的衍生品交易）、元数据映射和打标等等
-  - "上游是各提供商的实际api接入点，并转换为信封（可写对象）和数据源（只读对象）": structure, contract, behavior
-  - "通过转换或闭包函数处理信封构造": code
-  - "特殊字段处理（比如不单独划商品的衍生品交易）、元数据映射和打标": theory, contract, behavior
+  - 「上游是各提供商的实际api接入点，并转换为信封（可写对象）和数据源（只读对象）」：结构、契约、接线
+  - 「通过转换或闭包函数处理信封构造」：代码
+  - 「特殊字段处理（比如不单独划商品的衍生品交易）、元数据映射和打标」：理论、契约、接线
 - REQ-3 uta必然是事件驱动的，为什么要有只读数据源，就是为了程序盯盘，为什么要有hpc计算，目的是为了做一级和二级指标，诞生信号驱动ai，乃至提供autoquant v3的原始数据源
-  - "事件驱动的": structure, contract, behavior
-  - "只读数据源，就是为了程序盯盘": theory, contract, behavior
-  - "hpc计算，目的是为了做一级和二级指标，诞生信号驱动ai": structure, theory, contract, behavior
-  - "提供autoquant v3的原始数据源": structure, code
+  - 「事件驱动的」：结构、契约、接线
+  - 「只读数据源，就是为了程序盯盘」：理论、契约、接线
+  - 「hpc计算，目的是为了做一级和二级指标，诞生信号驱动ai」：结构、理论、契约、接线
+  - 「提供autoquant v3的原始数据源」：结构、代码
 - REQ-4 下游是openalice的接入，下游要足够灵活，除了事件驱动这种订阅端点之外，还要有类似egolite的codemode cli；订阅可以是mcp接入ai，webhook接入alice的其他组件比如工作台，ai交互是codemode
-  - "下游是openalice的接入": structure
-  - "事件驱动这种订阅端点": structure, contract, code
-  - "类似egolite的codemode cli；订阅可以是mcp接入ai，webhook接入alice的其他组件比如工作台，ai交互是codemode": structure, code
+  - 「下游是openalice的接入」：结构
+  - 「事件驱动这种订阅端点」：结构、契约、代码
+  - 「类似egolite的codemode cli；订阅可以是mcp接入ai，webhook接入alice的其他组件比如工作台，ai交互是codemode」：结构、代码
 - REQ-5 定时器之类的实际上都是组合子的特例，组合子如何设计由C4 L3的Quint推演而不是脑补，重点是先把中枢设计好
-  - "定时器之类的实际上都是组合子的特例": theory, contract, behavior
-  - "组合子如何设计由C4 L3的Quint推演而不是脑补，重点是先把中枢设计好": structure, theory, behavior
+  - 「定时器之类的实际上都是组合子的特例」：理论、契约、接线
+  - 「组合子如何设计由C4 L3的Quint推演而不是脑补，重点是先把中枢设计好」：结构、理论、接线
