@@ -1,4 +1,4 @@
--- 接入与映射治理契约模块：维护上游在线会话能力、只读数据流模式与可写信封规则，拒绝未配置映射规则的上游能力上线，并经信封校验与标签投影门禁外部写请求；端口间先后由 design/behavior 持有。
+-- @title: Integration and Mapping Registry
 -- REQ-2
 module uta_hub_integrationRegistry
 imports
@@ -26,29 +26,21 @@ exports
     checkWriteGate : SourceId * WriteGateReq ==> GateVerdict
 definitions
 types
-  -- 上游提供商接入身份
   SourceId = token;
-  -- 上游写能力标识
   CapKey = token;
-  -- 只读观察流标识
   StreamKey = token;
-  -- 能力在线判定：Available=在线可用，Unavailable=离线不可用，Unsupported=在线明确不支持，Unknown=在线未声明
   CapVerdict = <Available> | <Unavailable> | <Unsupported> | <Unknown>;
-  -- 写门禁请求：指定目标能力与待校验信封草稿
   WriteGateReq ::
-    cap   : CapKey        -- 目标写能力标识
-    draft : EnvelopeDraft; -- 待校验信封草稿
-  -- 写门禁放行凭据：携带来源标签与规则注入标签的并集
+    cap   : CapKey
+    draft : EnvelopeDraft;
   GateReady ::
-    tags : set of nat; -- 投影后的完整元数据标签集
-  -- 写门禁判定：离线、不支持、未知、放行或具体信封校验失败原因（在线可用能力必已配置映射规则，故无未映射分支）
+    tags : set of nat;
   GateVerdict = <GateUnavailable> | <GateUnsupported> | <GateUnknown> | GateReady | MappingCheck;
 
--- 上游在线会话能力、只读数据流物理列模式与已安装的写信封映射规则；任意在线可用写能力必已配置对应映射规则。
 state Registry of
-  live          : map SourceId to (map CapKey to CapVerdict)    -- 在线接入会话声明的能力映射
-  readSchemas   : map StreamKey to StreamSchema                 -- 已发布的只读流物理列模式
-  envelopeRules : map SourceId to (map CapKey to EnvelopeRule)  -- 已安装的上游写信封映射规则
+  live          : map SourceId to (map CapKey to CapVerdict)
+  readSchemas   : map StreamKey to StreamSchema
+  envelopeRules : map SourceId to (map CapKey to EnvelopeRule)
 inv mk_Registry(lv, -, er) ==
   (forall s in set dom lv & <Unavailable> not in set rng lv(s)) and
   (forall s in set dom lv &
@@ -58,7 +50,6 @@ init s == s = mk_Registry({|->}, {|->}, {|->})
 end
 
 operations
-  -- 上线接入会话：仅允许为已安装写信封映射规则的能力声明 Available，杜绝未配置映射即上线
   -- REQ-2
   openSession(src : SourceId, caps : map CapKey to CapVerdict)
   ext rd envelopeRules
@@ -68,25 +59,21 @@ operations
          caps(c) = <Available> => (src in set dom envelopeRules and c in set dom envelopeRules(src)))
   post live = live~ ++ {src |-> caps};
 
-  -- 关闭上游接入会话并下线其在线能力声明
   closeSession(src : SourceId)
   ext wr live
   post live = {src} <-: live~;
 
-  -- 发布或更新只读观察流的物理列模式
   -- REQ-2
   publishReadSchema(sk : StreamKey, schema : StreamSchema)
   ext wr readSchemas
   post readSchemas = readSchemas~ ++ {sk |-> schema};
 
-  -- 按流标识查询已发布的只读流物理列模式，未发布时返回 nil
   -- REQ-2
   queryReadSchema(sk : StreamKey) r : [StreamSchema]
   ext rd readSchemas
   post (sk in set dom readSchemas => r = readSchemas(sk)) and
        (sk not in set dom readSchemas => r = nil);
 
-  -- 安装或更新指定上游能力的写信封映射规则
   -- REQ-2
   installEnvelopeRule(src : SourceId, cap : CapKey, rule : EnvelopeRule)
   ext wr envelopeRules
@@ -95,7 +82,6 @@ operations
        (src not in set dom envelopeRules~ =>
          envelopeRules = envelopeRules~ munion {src |-> {cap |-> rule}});
 
-  -- 查询上游某能力的在线状态：未上线返回 Unavailable，上线未声明返回 Unknown
   -- REQ-2
   queryCapability(src : SourceId, cap : CapKey) r : CapVerdict
   ext rd live
@@ -103,7 +89,6 @@ operations
        ((src in set dom live and cap in set dom live(src)) => r = live(src)(cap)) and
        ((src in set dom live and cap not in set dom live(src)) => r = <Unknown>);
 
-  -- 核查外部写门禁：先核在线能力，在线可用时必有已安装规则，再按信封映射代数校验并投影标签
   -- REQ-2
   checkWriteGate(src : SourceId, req : WriteGateReq) r : GateVerdict
   ext rd live, envelopeRules

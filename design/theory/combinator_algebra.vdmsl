@@ -1,5 +1,4 @@
--- 组合子值树与五折静态校验：拓扑序有向无环组合子图、观察与效应双宇宙单向门禁及五个静态折叠纯值代数。
--- 精度停在字段物理契约、无环境墙钟、跨宇宙单向边、值排序与效应集静态推导及定长窗口容量；具体算子细节不提前写死。
+-- @title: Combinator Graph and Static Folds
 -- REQ-1
 -- REQ-3
 -- REQ-5
@@ -39,57 +38,46 @@ exports
     law_obsIndicatorRejectsEffects : nat * EffectTag +> bool
 definitions
 types
-  -- 组合子双宇宙：ObsUniv=只读观察宇宙，EffUniv=可写效应宇宙
   Universe = <ObsUniv> | <EffUniv>;
 
-  -- 静态值排序判定结果：前四项为合法值种类，SortInvalid 表示子表达式排序不匹配
   SortResult = <NumSort> | <BoolSort> | <SeriesSort> | <ActionSort> | <SortInvalid>;
 
-  -- 可声明效应标签：定时器、按需只读、回调 AI 与外部写意图
   EffectTag =
     <ExpireTimer>
     | <ReadOnce>
     | <ReturnToAgent>
     | <WriteIntent>;
 
-  -- 字段读取叶节点：从指定输入槽读取扁平数值列
   FieldReadNode ::
-    inSlot      : nat     -- 输入流槽位号
-    fieldId     : nat     -- 字段编号
-    expectedCol : ColType; -- 期望列物理类型
+    inSlot      : nat
+    fieldId     : nat
+    expectedCol : ColType;
 
-  -- 零拷贝窗口读取叶节点：从指定输入槽借用定长序列窗口
   PooledWindowNode ::
-    inSlot     : nat  -- 输入流槽位号
-    fieldId    : nat  -- 字段编号
-    windowRows : nat1; -- 借用窗口行数
+    inSlot     : nat
+    fieldId    : nat
+    windowRows : nat1;
 
-  -- 序列归约节点：将序列归约为标量数值（具体指标算子留待实现）
   SeriesReduceNode ::
-    arg : nat; -- 输入序列节点编号
+    arg : nat;
 
-  -- 二元数值组合节点：将两个标量组合为标量（具体算术运算留待实现）
   BinMathNode ::
-    left  : nat  -- 左操作数节点编号
-    right : nat; -- 右操作数节点编号
+    left  : nat
+    right : nat;
 
-  -- 二元比较谓词节点：将两个标量比较为布尔值（具体比较符留待实现）
   CompareNode ::
-    left  : nat  -- 左操作数节点编号
-    right : nat; -- 右操作数节点编号
+    left  : nat
+    right : nat;
 
-  -- 条件触发效应节点：当观察布尔守卫成立时，绑定观察依据并声明效应标签
   WhenEmitNode ::
-    guard     : nat       -- 布尔守卫节点编号
-    basisNode : nat       -- 观察依据节点编号
-    effTag    : EffectTag; -- 触发的效应标签
+    guard     : nat
+    basisNode : nat
+    effTag    : EffectTag;
 
-  -- 效应完成续接节点：在前一效应完成后按任意时点续接下一效应标签
   ChainOnDoneNode ::
-    prevAction : nat       -- 前驱效应节点编号
-    nextTag    : EffectTag; -- 续接的效应标签
+    prevAction : nat
+    nextTag    : EffectTag;
 
-  -- 组合子语法树节点并类型（含直接嵌入的非法墙钟占位 <AmbientClock>）
   CombNode =
     FieldReadNode
     | PooledWindowNode
@@ -100,10 +88,8 @@ types
     | WhenEmitNode
     | ChainOnDoneNode;
 
-  -- 节点编号到组合子节点的原始图映射
   CombExpr = map nat to CombNode;
 
-  -- 拓扑有序的非空有向无环组合子图：任意子节点编号严格小于父节点编号
   -- REQ-1
   ValidCombDag = CombExpr
   inv g ==
@@ -112,12 +98,10 @@ types
       forall c in set nodeChildren(g(id)) &
         c in set dom g and c < id;
 
-  -- 五折静态编译环境：各槽位流列模式与已注册列式段池的最大窗口容量
   CompileEnv ::
-    slotSchemas : map nat to StreamSchema -- 槽位号到只读流列模式
-    poolMaxRows : map nat to nat1;        -- 槽位号到零拷贝段池最大借用行数
+    slotSchemas : map nat to StreamSchema
+    poolMaxRows : map nat to nat1;
 
-  -- 五折静态校验失败原因
   FoldFailure =
     <InvalidDag>
     | <MissingField>
@@ -126,11 +110,9 @@ types
     | <SortMismatch>
     | <PoolPreconditionFailed>;
 
-  -- 静态折叠总判定：FoldPassed 表示全部通过，否则返回首个命中的失败原因
   FoldVerdict = <FoldPassed> | FoldFailure;
 
 functions
-  -- 提取单个组合子节点的直接子节点编号集合（叶节点与墙钟为空集）
   nodeChildren : CombNode -> set of nat
   nodeChildren(n) ==
     cases n:
@@ -144,7 +126,6 @@ functions
       mk_ChainOnDoneNode(prev, -)  -> {prev}
     end;
 
-  -- 判定单个节点的固有宇宙：WhenEmitNode 与 ChainOnDoneNode 属效应宇宙，其余属观察宇宙
   nodeIntrinsicUniverse : CombNode -> Universe
   nodeIntrinsicUniverse(n) ==
     cases n:
@@ -153,7 +134,6 @@ functions
       others                   -> <ObsUniv>
     end;
 
-  -- 校验原始组合子图非空、含根节点且满足全局拓扑无环序（所有子节点编号严格小于父节点）
   isTopoDagFrom : CombExpr * nat -> bool
   isTopoDagFrom(expr, root) ==
     root in set dom expr and
@@ -162,7 +142,6 @@ functions
       forall c in set nodeChildren(expr(id)) &
         c in set dom expr and c < id);
 
-  -- 静态折叠 1a：从根节点递归收集全部字段读取与窗口节点引用的输入流槽位集合
   -- REQ-1
   -- REQ-3
   foldRequiredSlots : ValidCombDag * nat -> set of nat
@@ -180,7 +159,6 @@ functions
   pre id in set dom g
   measure id;
 
-  -- 静态折叠 1b：核验全部字段读取与窗口引用在输入流模式中存在、类型匹配且均为扁平定长列
   foldFieldsOk : ValidCombDag * nat * (map nat to StreamSchema) -> bool
   foldFieldsOk(g, id, schemas) ==
     cases g(id):
@@ -203,7 +181,6 @@ functions
   pre id in set dom g
   measure id;
 
-  -- 静态折叠 2：核验整棵子树不包含任何 AmbientClock 墙钟节点，确保确定性重放
   foldClockless : ValidCombDag * nat -> bool
   foldClockless(g, id) ==
     cases g(id):
@@ -219,7 +196,6 @@ functions
   pre id in set dom g
   measure id;
 
-  -- 静态折叠 3：核验跨宇宙单向边——观察节点与 WhenEmitNode 仅可依赖观察宇宙，ChainOnDoneNode 仅可续接效应宇宙
   foldUniverseOk : ValidCombDag * nat -> bool
   foldUniverseOk(g, id) ==
     cases g(id):
@@ -246,7 +222,6 @@ functions
   pre id in set dom g
   measure id;
 
-  -- 静态折叠 4：自底向上推导节点值排序（Num/Bool/Series/Action），任一子节点排序不匹配则返回 SortInvalid
   foldSort : ValidCombDag * nat -> SortResult
   foldSort(g, id) ==
     cases g(id):
@@ -270,7 +245,6 @@ functions
   pre id in set dom g
   measure id;
 
-  -- 静态折叠 5a：从根节点递归收集全部声明的效应标签集合，用于运行期效应门禁
   -- REQ-1
   -- REQ-5
   foldDeclaredEffects : ValidCombDag * nat -> set of EffectTag
@@ -290,7 +264,6 @@ functions
   pre id in set dom g
   measure id;
 
-  -- 静态折叠 5b：核验全部窗口节点均绑定已注册零拷贝段池且窗口行数不超过池容量上限
   foldPoolOk : ValidCombDag * nat * (map nat to nat1) -> bool
   foldPoolOk(g, id, poolMaxRows) ==
     cases g(id):
@@ -307,7 +280,6 @@ functions
   pre id in set dom g
   measure id;
 
-  -- 执行盯盘程序五折静态门禁：按拓扑无环 -> 字段扁平 -> 无墙钟 -> 双宇宙单向 -> 排序合法 -> 池容量顺序失败封闭判定
   -- REQ-1
   -- REQ-3
   -- REQ-5
@@ -327,7 +299,6 @@ functions
     then <PoolPreconditionFailed>
     else <FoldPassed>;
 
-  -- 执行纯观察指标静态门禁：在五折全部通过前提下，额外要求声明效应集为空且根节点属于观察宇宙
   -- REQ-1
   -- REQ-3
   runObsIndicatorFolds : CombExpr * nat * CompileEnv -> FoldVerdict
@@ -340,7 +311,6 @@ functions
       then <CrossUniverseViolation>
       else <FoldPassed>;
 
-  -- 定律：纯观察宇宙组合子图在任意扁平列类型与正窗口下恒通过指标校验且声明效应集为空
   -- REQ-1
   -- REQ-3
   law_obsUniverseHasZeroEffects : ColType * nat1 +> bool
@@ -361,7 +331,6 @@ functions
   pre isFlatCol(col)
   post RESULT;
 
-  -- 定律：包含 AmbientClock 环境墙钟节点的组合子图恒被五折校验拒绝为 AmbientClockForbidden
   -- REQ-1
   law_ambientClockAlwaysRejected : nat * nat +> bool
   law_ambientClockAlwaysRejected(slot, fid) ==
@@ -374,7 +343,6 @@ functions
     in runFiveFolds(expr, 2, env) = <AmbientClockForbidden>
   post RESULT;
 
-  -- 定律：观察节点引用效应节点构成的跨宇宙回边恒被拒绝为 CrossUniverseViolation
   -- REQ-1
   law_effToObsBackEdgeRejected : nat * EffectTag +> bool
   law_effToObsBackEdgeRejected(slot, tag) ==
@@ -388,7 +356,6 @@ functions
     in runFiveFolds(expr, 3, env) = <CrossUniverseViolation>
   post RESULT;
 
-  -- 定律：WhenEmitNode 续接 ChainOnDoneNode 的定时/注入链通过五折并精确派生两项声明效应与所需槽位
   -- REQ-1
   -- REQ-5
   law_timerChainDerivesExactEffects : EffectTag * EffectTag +> bool
@@ -405,7 +372,6 @@ functions
        foldRequiredSlots(g, 3) = {0}
   post RESULT;
 
-  -- 定律：含效应节点的图虽可通过盯盘程序五折，但提交纯观察指标校验时恒被拒绝为 CrossUniverseViolation
   -- REQ-1
   -- REQ-3
   law_obsIndicatorRejectsEffects : nat * EffectTag +> bool
