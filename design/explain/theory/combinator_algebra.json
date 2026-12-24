@@ -48,34 +48,40 @@
       "summary": "校验原始组合子表达式非空、包含指定根节点，且所有边均指向已存在且编号严格更小的子节点。"
     },
     "fn:law_ambientClockAlwaysRejected": {
-      "version": "sha256:83a6518067cc5c50",
+      "version": "sha256:bd926d1320cfbfb9",
       "title": "定律：根节点可达的环境墙钟节点恒被拒绝",
-      "summary": "从根节点出发能到达 AmbientClock 环境墙钟节点时，若拓扑与字段均合法，五折静态校验必然返回禁止使用环境墙钟。",
-      "description": "即使槽位、字段与拓扑结构均合法，只要从根节点可达的子图引用了 AmbientClock，runFiveFolds 恒将其拦截在无墙钟折叠阶段并返回 AmbientClockForbidden。"
+      "summary": "从根节点出发能到达 AmbientClock 环境墙钟节点时，若拓扑与字段均合法且图中每个节点都接到根节点，五折静态校验必然返回禁止使用环境墙钟。",
+      "description": "即使槽位、字段与拓扑结构均合法、且图中每个节点都接到根节点，只要从根节点可达的子图引用了 AmbientClock，runFiveFolds 恒将其拦截在无墙钟折叠阶段并返回 AmbientClockForbidden。"
     },
     "fn:law_effToObsBackEdgeRejected": {
-      "version": "sha256:bfa5cf7840248f86",
+      "version": "sha256:06b149c7276716e8",
       "title": "定律：效应回流观察的反向边恒被拒绝",
-      "summary": "从根节点可达的观察宇宙节点读取效应宇宙节点的输出时，若拓扑与字段均合法且不含环境墙钟节点，五折静态校验必然返回违反双宇宙单向边界。",
+      "summary": "从根节点可达的观察宇宙节点读取效应宇宙节点的输出时，若拓扑与字段均合法、图中每个节点都接到根节点且不含环境墙钟节点，五折静态校验必然返回违反双宇宙单向边界。",
       "description": "构造比较节点读取 WhenEmitNode 输出的跨宇宙反向边，验证 runFiveFolds 恒返回 CrossUniverseViolation，守住只允许观察流向效应、禁止效应回流观察的单向门禁。"
     },
     "fn:law_obsIndicatorRejectsEffects": {
-      "version": "sha256:bcfcca2cef499fbf",
+      "version": "sha256:57841a9b1f414105",
       "title": "定律：纯指标入口必拒带效应程序",
       "summary": "能通过通用五折校验的合法效应程序，若试图作为纯观察指标提交，必被纯指标校验以违反双宇宙单向边界拒绝。",
       "description": "构造合法的 WhenEmitNode 效应图，验证其可通过通用 runFiveFolds，但提交给 runObsIndicatorFolds 时恒被拒为 CrossUniverseViolation，确保只读指标通道绝不偷渡副作用。"
     },
     "fn:law_obsUniverseHasZeroEffects": {
-      "version": "sha256:3e5cfad7f2b43404",
+      "version": "sha256:784f4206437db1e9",
       "title": "定律：纯观察图零效应且通过指标校验",
       "summary": "对任意扁平列类型与正窗口大小，由字段读取、池化窗口、序列汇总计算、二元数值组合与比较构成的合法观察图恒满足零效应并通过纯指标校验。",
-      "description": "在任意扁平定长列类型（F64、I64、TsNs）与正窗口行数下构造完整 5 节点观察图，验证图中每个节点都通过双宇宙校验、产出非动作值分类、声明效应集合为空，且均通过 runObsIndicatorFolds。"
+      "description": "在任意扁平定长列类型（F64、I64、TsNs）与正窗口行数下构造完整 5 节点观察图，验证图中每个节点都通过双宇宙校验、产出非动作值分类、声明效应集合为空，且以该节点及其依赖节点构成的子图运行 runObsIndicatorFolds 均通过。"
     },
     "fn:law_timerChainDerivesExactEffects": {
-      "version": "sha256:a0eb2edeac6c88b9",
+      "version": "sha256:6b37e27a3adae487",
       "title": "定律：条件发射与续接链精确推导效应集",
       "summary": "由条件发射节点与完成续接节点构成的合法动作链可通过五折校验，且静态推导出的效应集与槽位集精确无遗漏。",
       "description": "对任意两项效应标签 t1、t2（如定时器到期与后续写意向或回报智能体），由 WhenEmitNode 与 ChainOnDoneNode 串联的合法 DAG 通过 runFiveFolds，且 foldDeclaredEffects 精确等于 {t1, t2}、foldRequiredSlots 精确等于 {0}。"
+    },
+    "fn:law_unreachableNodeRejected": {
+      "version": "sha256:5bd9816b2f806d6b",
+      "title": "定律：未接到输出的节点恒被两个装载门禁拒绝",
+      "summary": "图中有节点不属于根节点的依赖时，通用五折与纯观察指标门禁都返回存在未接到输出的节点；同一图以该节点为根时通过通用五折。",
+      "description": "构造三节点图，末节点为条件发射效应节点且不被根节点依赖，其本身可通过校验。以中间的比较节点为根提交时，runFiveFolds 与 runObsIndicatorFolds 均返回存在未接到输出的节点；以末节点为根提交同一图时，runFiveFolds 返回校验通过。"
     },
     "fn:nodeChildren": {
       "version": "sha256:b22d0c1b4db85886",
@@ -88,22 +94,22 @@
       "summary": "判定单个组合子节点本身隶属于效应宇宙（条件发射与完成续接）还是观察宇宙（其余节点）。"
     },
     "fn:runFiveFolds": {
-      "version": "sha256:9ace98110e77040c",
+      "version": "sha256:666ddb2920192b4a",
       "title": "执行五折静态总校验",
-      "summary": "按拓扑无环、字段扁平性、无环境墙钟、双宇宙单向边、静态值分类与池化容量的固定顺序执行完整静态校验。",
-      "description": "任一关卡失败即短路返回对应的 FoldFailure 拒绝原因，仅当六项结构与语义约束全部满足时才返回 FoldPassed，作为一切 AI 生成组合子程序进入运行期前的统一准入门禁。"
+      "summary": "按拓扑无环、节点连接、字段扁平性、无环境墙钟、双宇宙单向边、静态值分类与池化容量的固定顺序执行完整静态校验。",
+      "description": "任一关卡失败即短路返回对应的 FoldFailure 拒绝原因，仅当七项结构与语义约束全部满足时才返回 FoldPassed，作为一切 AI 生成组合子程序进入运行期前的统一准入门禁。"
     },
     "fn:runObsIndicatorFolds": {
-      "version": "sha256:d7aef0c372ee7530",
+      "version": "sha256:45f1ad9216c94bbc",
       "title": "纯观察指标专项校验",
-      "summary": "在通过五折静态校验的基础上，进一步强制要求根节点属于观察宇宙且声明效应集为空，专用于一级/二级指标程序。",
+      "summary": "在通过通用静态总校验的基础上，进一步强制要求根节点属于观察宇宙且声明效应集为空，专用于一级/二级指标程序。",
       "description": "面向仅产出只读行情指标与信号的程序，在 runFiveFolds 通过后追加零效应与观察宇宙根约束；凡夹带任何副作用或以效应节点为根的图，均返回 CrossUniverseViolation 予以拒绝。"
     },
     "gherkin": {
-      "version": "sha256:5866ea177db03461",
+      "version": "sha256:82f2bdac40e120e8",
       "gherkin": {
         "feature": "组合子值树、双宇宙隔离与五折静态校验代数（combinator_algebra）",
-        "narrative": "把 AI 编写的盯盘与定时程序约束为静态可校验的有向无环组合子图：通过五重折叠在装载前锁死拓扑无环、字段物理契约、零宿主墙钟、观察/效应双宇宙单向边、类型排序及窗口容量。",
+        "narrative": "把 AI 编写的盯盘与定时程序约束为静态可校验的有向无环组合子图：通过节点连接检查与五重折叠在装载前锁死拓扑无环、每个节点都接到输出、字段物理契约、零宿主墙钟、观察/效应双宇宙单向边、类型排序及窗口容量。",
         "rules": [
           {
             "id": "obs-universe-pure",
@@ -130,11 +136,11 @@
                   },
                   {
                     "keyword": "When",
-                    "text": "对图内每个节点运行效应推导与观察指标五折校验"
+                    "text": "对图内每个节点，以该节点及其依赖的子图运行效应推导与观察指标校验"
                   },
                   {
                     "keyword": "Then",
-                    "text": "每个节点的声明效应集恒为空集，且全部通过观察指标门禁"
+                    "text": "每个节点的声明效应集恒为空集，且其依赖子图全部通过观察指标门禁"
                   }
                 ],
                 "sourceKeys": [
@@ -183,7 +189,7 @@
             "scenarios": [
               {
                 "id": "law-no-ambient-clock",
-                "title": "定律：拓扑与字段合法时，根节点可达环境墙钟节点的组合子图恒被五折拒绝",
+                "title": "定律：拓扑、字段合法且每个节点都接到根节点时，根节点可达环境墙钟节点的组合子图恒被五折拒绝",
                 "kind": "law",
                 "tags": [
                   "代数定律",
@@ -192,7 +198,7 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "一棵拓扑与字段合法、且在比较条件中引用了环境墙钟（AmbientClock）节点的组合子图"
+                    "text": "一棵拓扑与字段合法、图中每个节点都接到根节点、且在比较条件中引用了环境墙钟（AmbientClock）节点的组合子图"
                   },
                   {
                     "keyword": "When",
@@ -222,7 +228,7 @@
             "scenarios": [
               {
                 "id": "law-no-back-edge",
-                "title": "定律：拓扑、字段合法且无可达环境墙钟时，观察比较节点引用效应发射节点恒被拒为跨宇宙违规",
+                "title": "定律：拓扑、字段合法、每个节点都接到根节点且无可达环境墙钟时，观察比较节点引用效应发射节点恒被拒为跨宇宙违规",
                 "kind": "law",
                 "tags": [
                   "代数定律",
@@ -231,7 +237,7 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "一棵拓扑与字段合法、从根节点可达部分不含环境墙钟节点的组合子图，其中一个比较节点将条件发射效应（WhenEmit）节点的结果当作左操作数"
+                    "text": "一棵拓扑与字段合法、图中每个节点都接到根节点、从根节点可达部分不含环境墙钟节点的组合子图，其中一个比较节点将条件发射效应（WhenEmit）节点的结果当作左操作数"
                   },
                   {
                     "keyword": "When",
@@ -295,14 +301,15 @@
           },
           {
             "id": "topo-fields-sort-pool",
-            "title": "非法拓扑、缺失或非扁平字段、类型不匹配或窗口越界均在装载前拦截",
-            "description": "五折按无环拓扑 → 字段与扁平列 → 无墙钟 → 双宇宙 → 值排序 → 池窗口容量依次门禁。",
+            "title": "非法拓扑、未接到输出的节点、缺失或非扁平字段、类型不匹配或窗口越界均在装载前拦截",
+            "description": "静态总校验按无环拓扑 → 节点连接 → 字段与扁平列 → 无墙钟 → 双宇宙 → 值排序 → 池窗口容量依次门禁。",
             "sourceKeys": [
               "type:ValidCombDag",
               "fn:runFiveFolds",
               "fn:foldFieldsOk",
               "fn:foldSort",
-              "fn:foldPoolOk"
+              "fn:foldPoolOk",
+              "fn:law_unreachableNodeRejected"
             ],
             "scenarios": [
               {
@@ -315,7 +322,7 @@
                 "steps": [
                   {
                     "keyword": "Given",
-                    "text": "候选组合子图存在环路/悬空子引用、引用未声明或非扁平字段、算术与序列类型错配，或窗口行数超过段池上限"
+                    "text": "候选组合子图存在环路/悬空子引用、存在未接到输出根节点的节点、引用未声明或非扁平字段、算术与序列类型错配，或窗口行数超过段池上限"
                   },
                   {
                     "keyword": "When",
@@ -323,12 +330,40 @@
                   },
                   {
                     "keyword": "Then",
-                    "text": "分别精确返回「非法图结构」「缺失或非法字段」「值类型不匹配」或「窗口容量越界」并拒绝装载"
+                    "text": "分别精确返回「非法图结构」「存在未接到输出的节点」「缺失或非法字段」「值类型不匹配」或「窗口容量越界」并拒绝装载"
                   }
                 ],
                 "sourceKeys": [
                   "fn:runFiveFolds",
                   "type:FoldFailure"
+                ]
+              },
+              {
+                "id": "law-unreachable-node-rejected",
+                "title": "定律：存在未接到输出根节点的节点时，两个装载门禁均返回存在未接到输出的节点；以该节点为根时同一图通过程序五折",
+                "kind": "law",
+                "tags": [
+                  "代数定律",
+                  "节点连接"
+                ],
+                "steps": [
+                  {
+                    "keyword": "Given",
+                    "text": "一棵由字段读取、比较与条件发射效应节点构成、其中条件发射效应节点不被根节点依赖的合法组合子图"
+                  },
+                  {
+                    "keyword": "When",
+                    "text": "以比较节点为根分别提交给普通盯盘程序五折校验与纯观察指标门禁校验；再以效应节点为根提交同一图给普通盯盘程序五折校验"
+                  },
+                  {
+                    "keyword": "Then",
+                    "text": "前两次均返回「存在未接到输出的节点」；以效应节点为根时返回「校验通过」"
+                  }
+                ],
+                "sourceKeys": [
+                  "fn:law_unreachableNodeRejected",
+                  "fn:runFiveFolds",
+                  "fn:runObsIndicatorFolds"
                 ]
               }
             ]
@@ -337,10 +372,10 @@
       }
     },
     "module": {
-      "version": "sha256:587dbf6a16b15e58",
+      "version": "sha256:d043aa40b7481832",
       "title": "组合子值树与五折静态校验代数",
-      "summary": "定义防越界 AI 策略程序的组合子有向无环图、观察/效应双宇宙单向门禁，以及由五个静态折叠构成的校验代数（REQ-1、REQ-3、REQ-5）。",
-      "description": "面向 AI 自动生成的交易盯盘与触发程序，本理论将程序限制为全局拓扑有序的组合子值树，并通过五道静态折叠（字段与扁平列校验、禁止环境墙钟、观察与效应双宇宙单向边、静态值分类检查、池化窗口容量校验）在运行前拦截越界结构，同时精确推导程序所需的输入槽位与全部声明效应集。定时器、条件触发与链式动作均作为效应组合子的统一特例表达；具体算术、汇总计算与比较运算的细节留给实现层。"
+      "summary": "定义防越界 AI 策略程序的组合子有向无环图、观察/效应双宇宙单向门禁，以及由节点连接检查与五个静态折叠构成的校验代数（REQ-1、REQ-3、REQ-5）。",
+      "description": "面向 AI 自动生成的交易盯盘与触发程序，本理论将程序限制为全局拓扑有序的组合子值树，并通过节点连接检查（每个节点都接到根节点）与五道静态折叠（字段与扁平列校验、禁止环境墙钟、观察与效应双宇宙单向边、静态值分类检查、池化窗口容量校验）在运行前拦截越界结构，同时精确推导程序所需的输入槽位与全部声明效应集。定时器、条件触发与链式动作均作为效应组合子的统一特例表达；具体算术、汇总计算与比较运算的细节留给实现层。"
     },
     "type:BinMathNode": {
       "version": "sha256:0e2d0fa1020268de",
@@ -392,11 +427,12 @@
       "description": "携带输入槽位号（inSlot）、字段编号（fieldId）与期望物理列类型（expectedCol），静态校验时必须与编译环境中该槽位的 StreamSchema 完全匹配且属于扁平定长列。"
     },
     "type:FoldFailure": {
-      "version": "sha256:44dd205ee04540b7",
+      "version": "sha256:9e1cbc6ef2232af7",
       "title": "静态折叠拒绝原因",
-      "summary": "细分组合子图未通过静态校验时的六类精确拒绝原因。",
+      "summary": "细分组合子图未通过静态校验时的七类精确拒绝原因。",
       "quotes": {
         "InvalidDag": "非合法拓扑无环图",
+        "UnreachableNode": "存在未接到输出的节点",
         "MissingField": "字段缺失或非扁平列",
         "AmbientClockForbidden": "禁止使用环境墙钟",
         "CrossUniverseViolation": "违反双宇宙单向边界",
