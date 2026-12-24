@@ -57,9 +57,12 @@ module retraction_and_release_gate {
   pure def mapWithout(m: str -> a, k: str): str -> a =
     m.keys().exclude(Set(k)).mapBy(j => m.get(j))
 
+  pure val CAP_AVAILABLE: Reg::CapVerdict = Reg::CapVerdict_DeclaredCap(Reg::DeclaredCap_Available)
+  pure val CAP_UNSUPPORTED: Reg::CapVerdict = Reg::CapVerdict_DeclaredCap(Reg::DeclaredCap_Unsupported)
+
   pure def evalCap(r: Reg::Registry, src: Reg::SourceId, cap: Reg::CapKey): Reg::CapVerdict =
     if (not(src.in(r.live.keys()))) Reg::CapVerdict_Unavailable
-    else if (cap.in(r.live.get(src).keys())) r.live.get(src).get(cap)
+    else if (cap.in(r.live.get(src).keys())) Reg::CapVerdict_DeclaredCap(r.live.get(src).get(cap))
     else Reg::CapVerdict_Unknown
 
   def activePos: Set[Obs::PosId] = Obs::activeObservations(obs.log)
@@ -263,11 +266,10 @@ module retraction_and_release_gate {
   }
 
   // REQ-2
-  action openUpstreamSession(caps: Reg::CapKey -> Reg::CapVerdict): bool = all {
+  action openUpstreamSession(caps: Reg::CapKey -> Reg::DeclaredCap): bool = all {
     not(SRC.in(reg.live.keys())),
-    caps.keys().forall(k => caps.get(k) != Reg::CapVerdict_Unavailable),
     caps.keys().forall(k =>
-      caps.get(k) == Reg::CapVerdict_Available implies (
+      caps.get(k) == Reg::DeclaredCap_Available implies (
         SRC.in(reg.envelopeRules.keys()) and k.in(reg.envelopeRules.get(SRC).keys())
       )
     ),
@@ -385,16 +387,16 @@ module retraction_and_release_gate {
     not(inAdmitOrRelease(t)),
     val res = evalCap(reg, SRC, CAP)
     all {
-      t.in(toPin) implies res != Reg::CapVerdict_Available,
+      t.in(toPin) implies res != CAP_AVAILABLE,
       t.in(deferredByDisconnect) implies SRC.in(reg.live.keys()),
-      t.in(toCloseUnsupported) implies res != Reg::CapVerdict_Unsupported,
+      t.in(toCloseUnsupported) implies res != CAP_UNSUPPORTED,
       inflightApprovals' = inflightApprovals,
       deferredByDisconnect' = if (res == Reg::CapVerdict_Unavailable)
                                 deferredByDisconnect.union(Set(t))
                               else deferredByDisconnect.exclude(Set(t)),
-      toCloseUnsupported' = if (res == Reg::CapVerdict_Unsupported) toCloseUnsupported.union(Set(t))
+      toCloseUnsupported' = if (res == CAP_UNSUPPORTED) toCloseUnsupported.union(Set(t))
                             else toCloseUnsupported.exclude(Set(t)),
-      toPin' = if (res == Reg::CapVerdict_Available) toPin.union(Set(t)) else toPin.exclude(Set(t)),
+      toPin' = if (res == CAP_AVAILABLE) toPin.union(Set(t)) else toPin.exclude(Set(t)),
       toAdmit' = toAdmit,
       toRecordRelease' = toRecordRelease,
       toUnpin' = toUnpin,
@@ -408,7 +410,7 @@ module retraction_and_release_gate {
     t.in(toPin),
     isApproved(t),
     basisValid(t),
-    evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available,
+    evalCap(reg, SRC, CAP) == CAP_AVAILABLE,
     not(pid.in(obs.pins.keys())),
     val drafts = DRAFTS.filter(d => carriesDraft(t, d))
     all {
@@ -429,7 +431,7 @@ module retraction_and_release_gate {
     (t, pid, draft).in(toAdmit),
     isApproved(t),
     basisValid(t),
-    evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available,
+    evalCap(reg, SRC, CAP) == CAP_AVAILABLE,
     not(a.in(wb.attempts.keys())),
     val res = if (Wb::laneClear(wb.attempts, LANE)) Wb::AdmitVerdict_Admitted else Wb::AdmitVerdict_LaneBlocked
     all {
@@ -448,7 +450,7 @@ module retraction_and_release_gate {
   action abortAdmitUnsupported(t: Gate::TicketId, pid: Obs::PinId, draft: Env::EnvelopeDraft): bool = all {
     (t, pid, draft).in(toAdmit),
     isApproved(t),
-    evalCap(reg, SRC, CAP) == Reg::CapVerdict_Unsupported,
+    evalCap(reg, SRC, CAP) == CAP_UNSUPPORTED,
     inflightApprovals' = inflightApprovals,
     deferredByDisconnect' = deferredByDisconnect,
     toCloseUnsupported' = toCloseUnsupported.union(Set(t)),
@@ -466,7 +468,7 @@ module retraction_and_release_gate {
     isApproved(t),
     basisValid(t),
     carriesDraft(t, draft),
-    evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available,
+    evalCap(reg, SRC, CAP) == CAP_AVAILABLE,
     inflightApprovals' = inflightApprovals,
     deferredByDisconnect' = deferredByDisconnect,
     toCloseUnsupported' = toCloseUnsupported,
@@ -483,10 +485,10 @@ module retraction_and_release_gate {
     (t, pid, a, draft).in(toRecordRelease),
     val cap = evalCap(reg, SRC, CAP)
     all {
-      not(basisValid(t)) or cap != Reg::CapVerdict_Available,
+      not(basisValid(t)) or cap != CAP_AVAILABLE,
       inflightApprovals' = inflightApprovals,
       deferredByDisconnect' = if (cap == Reg::CapVerdict_Unavailable) deferredByDisconnect.union(Set(t)) else deferredByDisconnect,
-      toCloseUnsupported' = if (cap == Reg::CapVerdict_Unsupported) toCloseUnsupported.union(Set(t)) else toCloseUnsupported,
+      toCloseUnsupported' = if (cap == CAP_UNSUPPORTED) toCloseUnsupported.union(Set(t)) else toCloseUnsupported,
       toPin' = toPin,
       toAdmit' = toAdmit,
       toRecordRelease' = toRecordRelease.exclude(Set((t, pid, a, draft))),
@@ -518,7 +520,7 @@ module retraction_and_release_gate {
   action closeUnsupported(t: Gate::TicketId): bool = all {
     t.in(toCloseUnsupported),
     isApproved(t),
-    evalCap(reg, SRC, CAP) == Reg::CapVerdict_Unsupported,
+    evalCap(reg, SRC, CAP) == CAP_UNSUPPORTED,
     inflightApprovals' = inflightApprovals,
     deferredByDisconnect' = deferredByDisconnect,
     toCloseUnsupported' = toCloseUnsupported.exclude(Set(t)),
@@ -609,8 +611,8 @@ module retraction_and_release_gate {
     nondet capRoll = 1.to(8).oneOf()
     nondet roll = 1.to(10).oneOf()
     val caps =
-      if (capRoll <= 6) Map(CAP -> Reg::CapVerdict_Available)
-      else if (capRoll == 7) Map(CAP -> Reg::CapVerdict_Unsupported)
+      if (capRoll <= 6) Map(CAP -> Reg::DeclaredCap_Available)
+      else if (capRoll == 7) Map(CAP -> Reg::DeclaredCap_Unsupported)
       else Map()
     any {
       hubInstallEnvelopeRule,
@@ -670,7 +672,7 @@ module retraction_and_release_gate {
               toRecordRelease.exists(r =>
                 r._3 == a.a and
                 basisValid(r._1) and
-                evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available
+                evalCap(reg, SRC, CAP) == CAP_AVAILABLE
               )
         | _ => true
       }
@@ -678,7 +680,7 @@ module retraction_and_release_gate {
         | recordRelease(a) =>
             a.att.in(wb.attempts.keys()) and
             basisValid(a.t) and
-            evalCap(reg, SRC, CAP) == Reg::CapVerdict_Available
+            evalCap(reg, SRC, CAP) == CAP_AVAILABLE
         | _ => true
       }
     | _ => true
@@ -696,7 +698,7 @@ module retraction_and_release_gate {
       | uta_hub_approvalGate(op) => match op {
           | closeTicket(a) =>
               (a.reason == Gate::CloseReason_Unsupported) implies
-                (SRC.in(reg.live.keys()) and evalCap(reg, SRC, CAP) == Reg::CapVerdict_Unsupported)
+                (SRC.in(reg.live.keys()) and evalCap(reg, SRC, CAP) == CAP_UNSUPPORTED)
           | _ => true
         }
       | _ => true
@@ -793,7 +795,7 @@ module retraction_and_release_gate {
   val witnessUnsupportedOnlineClosesTicket =
     SRC.in(reg.live.keys()) and
     CAP.in(reg.live.get(SRC).keys()) and
-    reg.live.get(SRC).get(CAP) == Reg::CapVerdict_Unsupported and
+    reg.live.get(SRC).get(CAP) == Reg::DeclaredCap_Unsupported and
     gate.tickets.keys().exists(t => closedFor(t, Gate::CloseReason_Unsupported))
   pure val maxSteps_witnessUnsupportedOnlineClosesTicket = 45
 
@@ -840,7 +842,7 @@ module retraction_and_release_gate {
               isApproved(u._1) and
               u._2.in(obs.pins.keys()) and
               (not(basisValid(u._1)) or
-               evalCap(reg, SRC, CAP) != Reg::CapVerdict_Available)
+               evalCap(reg, SRC, CAP) != CAP_AVAILABLE)
             )
         | _ => false
       }

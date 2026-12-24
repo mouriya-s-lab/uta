@@ -34,6 +34,7 @@ exports
     law_obsUniverseHasZeroEffects : ColType * nat1 +> bool;
     law_ambientClockAlwaysRejected : nat * nat +> bool;
     law_effToObsBackEdgeRejected : nat * EffectTag +> bool;
+    law_unreachableNodeRejected : nat * EffectTag +> bool;
     law_timerChainDerivesExactEffects : EffectTag * EffectTag +> bool;
     law_obsIndicatorRejectsEffects : nat * EffectTag +> bool
 definitions
@@ -104,6 +105,7 @@ types
 
   FoldFailure =
     <InvalidDag>
+    | <UnreachableNode>
     | <MissingField>
     | <AmbientClockForbidden>
     | <CrossUniverseViolation>
@@ -141,6 +143,13 @@ functions
     (forall id in set dom expr &
       forall c in set nodeChildren(expr(id)) &
         c in set dom expr and c < id);
+
+  -- REQ-1
+  reachableNodes : ValidCombDag * nat -> set of nat
+  reachableNodes(g, id) ==
+    {id} union dunion { reachableNodes(g, c) | c in set nodeChildren(g(id)) }
+  pre id in set dom g
+  measure id;
 
   -- REQ-1
   -- REQ-3
@@ -287,6 +296,8 @@ functions
   runFiveFolds(expr, root, env) ==
     if not isTopoDagFrom(expr, root)
     then <InvalidDag>
+    elseif reachableNodes(expr, root) <> dom expr
+    then <UnreachableNode>
     elseif not foldFieldsOk(expr, root, env.slotSchemas)
     then <MissingField>
     elseif not foldClockless(expr, root)
@@ -327,7 +338,7 @@ functions
          foldUniverseOk(g, id) and
          foldSort(g, id) in set {<NumSort>, <BoolSort>, <SeriesSort>} and
          foldDeclaredEffects(g, id) = {} and
-         runObsIndicatorFolds(g, id, env) = <FoldPassed>
+         runObsIndicatorFolds(reachableNodes(g, id) <: g, id, env) = <FoldPassed>
   pre isFlatCol(col)
   post RESULT;
 
@@ -354,6 +365,20 @@ functions
         },
         env : CompileEnv = mk_CompileEnv({slot |-> {1 |-> <F64>}}, {|->})
     in runFiveFolds(expr, 3, env) = <CrossUniverseViolation>
+  post RESULT;
+
+  -- REQ-1
+  law_unreachableNodeRejected : nat * EffectTag +> bool
+  law_unreachableNodeRejected(slot, tag) ==
+    let expr : CombExpr = {
+          0 |-> mk_FieldReadNode(slot, 1, <F64>),
+          1 |-> mk_CompareNode(0, 0),
+          2 |-> mk_WhenEmitNode(1, 0, tag)
+        },
+        env : CompileEnv = mk_CompileEnv({slot |-> {1 |-> <F64>}}, {|->})
+    in runFiveFolds(expr, 1, env) = <UnreachableNode> and
+       runObsIndicatorFolds(expr, 1, env) = <UnreachableNode> and
+       runFiveFolds(expr, 2, env) = <FoldPassed>
   post RESULT;
 
   -- REQ-1

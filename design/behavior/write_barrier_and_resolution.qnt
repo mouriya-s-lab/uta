@@ -107,9 +107,9 @@ module write_barrier_and_resolution {
   pure def evalWriteGate(r: Reg::Registry, src: Reg::SourceId, req: Reg::WriteGateReq): Reg::GateVerdict =
     if (not(src.in(r.live.keys())))
       Reg::GateVerdict_GateUnavailable
-    else if (not(req.cap.in(r.live.get(src).keys())) or r.live.get(src).get(req.cap) == Reg::CapVerdict_Unknown)
+    else if (not(req.cap.in(r.live.get(src).keys())))
       Reg::GateVerdict_GateUnknown
-    else if (r.live.get(src).get(req.cap) == Reg::CapVerdict_Unsupported)
+    else if (r.live.get(src).get(req.cap) == Reg::DeclaredCap_Unsupported)
       Reg::GateVerdict_GateUnsupported
     else
       val rule = r.envelopeRules.get(src).get(req.cap)
@@ -224,11 +224,10 @@ module write_barrier_and_resolution {
 
   // ---------- upstream session and observations ----------
   // REQ-2
-  action venueOpenSession(caps: Reg::CapKey -> Reg::CapVerdict): bool = all {
+  action venueOpenSession(caps: Reg::CapKey -> Reg::DeclaredCap): bool = all {
     not(SRC.in(reg.live.keys())),
-    caps.keys().forall(c => caps.get(c) != Reg::CapVerdict_Unavailable),
     caps.keys().forall(c =>
-      caps.get(c) == Reg::CapVerdict_Available implies (
+      caps.get(c) == Reg::DeclaredCap_Available implies (
         SRC.in(reg.envelopeRules.keys()) and c.in(reg.envelopeRules.get(SRC).keys())
       )
     ),
@@ -639,8 +638,8 @@ module write_barrier_and_resolution {
     )
     nondet cancelTgt = (if (cancelableTargets != Set()) cancelableTargets else ATTEMPTS).oneOf()
     any {
-      venueOpenSession(Map(CAP_WRITE -> Reg::CapVerdict_Available)),
-      all { roll == 1, venueOpenSession(Map(CAP_WRITE -> Reg::CapVerdict_Unsupported)) },
+      venueOpenSession(Map(CAP_WRITE -> Reg::DeclaredCap_Available)),
+      all { roll == 1, venueOpenSession(Map(CAP_WRITE -> Reg::DeclaredCap_Unsupported)) },
       all { roll == 2, venueOpenSession(Map()) },
       all { roll == 3, venueCloseSession },
       hubInstallEnvelopeRule,
@@ -742,7 +741,7 @@ module write_barrier_and_resolution {
   // REQ-1
   val witnessCrashBeforeBarrierExpiresNotSent =
     hubEpoch > 0 and
-    (not(SRC.in(reg.live.keys())) or reg.live.get(SRC) == Map(CAP_WRITE -> Reg::CapVerdict_Available)) and
+    (not(SRC.in(reg.live.keys())) or reg.live.get(SRC) == Map(CAP_WRITE -> Reg::DeclaredCap_Available)) and
     wb.attempts.keys().exists(a =>
       wb.attempts.keys() == Set(a) and
       stageIs(wb, a, WB::WriteStage_NotSent) and
@@ -801,7 +800,7 @@ module write_barrier_and_resolution {
     hubEpoch == 0 and
     SRC.in(reg.live.keys()) and
     CAP_WRITE.in(reg.live.get(SRC).keys()) and
-    reg.live.get(SRC).get(CAP_WRITE) == Reg::CapVerdict_Available and
+    reg.live.get(SRC).get(CAP_WRITE) == Reg::DeclaredCap_Available and
     lastCall == uta_hub_integrationRegistry(Reg::checkWriteGate({
       src: SRC,
       req: { cap: CAP_WRITE, draft: DRAFT_DERIV_MISSING },

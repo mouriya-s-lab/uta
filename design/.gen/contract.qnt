@@ -31,7 +31,7 @@ module combinator_algebra {
   type CombNode = | CombNode_AmbientClock | CombNode_BinMathNode(BinMathNode) | CombNode_ChainOnDoneNode(ChainOnDoneNode) | CombNode_CompareNode(CompareNode) | CombNode_FieldReadNode(FieldReadNode) | CombNode_PooledWindowNode(PooledWindowNode) | CombNode_SeriesReduceNode(SeriesReduceNode) | CombNode_WhenEmitNode(WhenEmitNode)
   type CombExpr = int -> CombNode
   type CompileEnv = { slotSchemas: int -> hpc_segment::StreamSchema, poolMaxRows: int -> int }
-  type FoldFailure = | FoldFailure_AmbientClockForbidden | FoldFailure_CrossUniverseViolation | FoldFailure_InvalidDag | FoldFailure_MissingField | FoldFailure_PoolPreconditionFailed | FoldFailure_SortMismatch
+  type FoldFailure = | FoldFailure_AmbientClockForbidden | FoldFailure_CrossUniverseViolation | FoldFailure_InvalidDag | FoldFailure_MissingField | FoldFailure_PoolPreconditionFailed | FoldFailure_SortMismatch | FoldFailure_UnreachableNode
   type FoldVerdict = | FoldVerdict_FoldPassed | FoldVerdict_FoldFailure(FoldFailure)
   type ValidCombDag = CombExpr
   type FnGraph_foldRequiredSlots = (ValidCombDag, int) -> Set[int]
@@ -50,7 +50,8 @@ module combinator_algebra {
   pure def foldUniverseOk(g: ValidCombDag, id: int): bool = range(0, id + 1).foldl(Map(), (tbl1, j2) => if ((g.keys()).contains(j2)) tbl1.put(j2, { val c3 = g.get(j2); (match c3 { | CombNode_FieldReadNode(x4) => true | CombNode_PooledWindowNode(x5) => true | CombNode_SeriesReduceNode(x6) => { val a = x6.arg; (tbl1.get(a) and (nodeIntrinsicUniverse(g.get(a)) == Universe_ObsUniv)) } | CombNode_BinMathNode(x7) => { val l = x7.left; val r = x7.right; (tbl1.get(l) and (tbl1.get(r) and ((nodeIntrinsicUniverse(g.get(l)) == Universe_ObsUniv) and (nodeIntrinsicUniverse(g.get(r)) == Universe_ObsUniv)))) } | CombNode_CompareNode(x8) => { val l_1 = x8.left; val r_1 = x8.right; (tbl1.get(l_1) and (tbl1.get(r_1) and ((nodeIntrinsicUniverse(g.get(l_1)) == Universe_ObsUniv) and (nodeIntrinsicUniverse(g.get(r_1)) == Universe_ObsUniv)))) } | CombNode_AmbientClock => true | CombNode_WhenEmitNode(x9) => { val gd = x9.guard; val bs = x9.basisNode; (tbl1.get(gd) and (tbl1.get(bs) and ((nodeIntrinsicUniverse(g.get(gd)) == Universe_ObsUniv) and (nodeIntrinsicUniverse(g.get(bs)) == Universe_ObsUniv)))) } | CombNode_ChainOnDoneNode(x10) => { val prev = x10.prevAction; (tbl1.get(prev) and (nodeIntrinsicUniverse(g.get(prev)) == Universe_EffUniv)) } }) }) else tbl1).get(id)
   pure def nodeChildren(n: CombNode): Set[int] = match n { | CombNode_FieldReadNode(x1) => Set() | CombNode_PooledWindowNode(x2) => Set() | CombNode_SeriesReduceNode(x3) => { val a = x3.arg; Set(a) } | CombNode_BinMathNode(x4) => { val l = x4.left; val r = x4.right; Set(l, r) } | CombNode_CompareNode(x5) => { val l_1 = x5.left; val r_1 = x5.right; Set(l_1, r_1) } | CombNode_AmbientClock => Set() | CombNode_WhenEmitNode(x6) => { val gd = x6.guard; val bs = x6.basisNode; Set(gd, bs) } | CombNode_ChainOnDoneNode(x7) => { val prev = x7.prevAction; Set(prev) } }
   pure def isTopoDagFrom(expr: CombExpr, root: int): bool = (expr.keys()).contains(root) and ((expr != Map()) and (expr.keys()).forall(id => (nodeChildren(expr.get(id))).forall(c => ((expr.keys()).contains(c) and (c < id)))))
-  pure def runFiveFolds(expr: CombExpr, root: int, env: CompileEnv): FoldVerdict = if (not(isTopoDagFrom(expr, root))) FoldVerdict_FoldFailure(FoldFailure_InvalidDag) else if (not(foldFieldsOk(expr, root, env.slotSchemas))) FoldVerdict_FoldFailure(FoldFailure_MissingField) else if (not(foldClockless(expr, root))) FoldVerdict_FoldFailure(FoldFailure_AmbientClockForbidden) else if (not(foldUniverseOk(expr, root))) FoldVerdict_FoldFailure(FoldFailure_CrossUniverseViolation) else if (foldSort(expr, root) == SortResult_SortInvalid) FoldVerdict_FoldFailure(FoldFailure_SortMismatch) else if (not(foldPoolOk(expr, root, env.poolMaxRows))) FoldVerdict_FoldFailure(FoldFailure_PoolPreconditionFailed) else FoldVerdict_FoldPassed
+  pure def reachableNodes(g: ValidCombDag, id: int): Set[int] = range(0, id + 1).foldl(Map(), (tbl1, j2) => if ((g.keys()).contains(j2)) tbl1.put(j2, (Set(j2)).union(((nodeChildren(g.get(j2))).map(c => tbl1.get(c))).flatten())) else tbl1).get(id)
+  pure def runFiveFolds(expr: CombExpr, root: int, env: CompileEnv): FoldVerdict = if (not(isTopoDagFrom(expr, root))) FoldVerdict_FoldFailure(FoldFailure_InvalidDag) else if (reachableNodes(expr, root) != expr.keys()) FoldVerdict_FoldFailure(FoldFailure_UnreachableNode) else if (not(foldFieldsOk(expr, root, env.slotSchemas))) FoldVerdict_FoldFailure(FoldFailure_MissingField) else if (not(foldClockless(expr, root))) FoldVerdict_FoldFailure(FoldFailure_AmbientClockForbidden) else if (not(foldUniverseOk(expr, root))) FoldVerdict_FoldFailure(FoldFailure_CrossUniverseViolation) else if (foldSort(expr, root) == SortResult_SortInvalid) FoldVerdict_FoldFailure(FoldFailure_SortMismatch) else if (not(foldPoolOk(expr, root, env.poolMaxRows))) FoldVerdict_FoldFailure(FoldFailure_PoolPreconditionFailed) else FoldVerdict_FoldPassed
   pure def runObsIndicatorFolds(expr: CombExpr, root: int, env: CompileEnv): FoldVerdict = { val v = runFiveFolds(expr, root, env); (if (v != FoldVerdict_FoldPassed) v else if ((foldDeclaredEffects(expr, root) != Set()) or (nodeIntrinsicUniverse(expr.get(root)) != Universe_ObsUniv)) FoldVerdict_FoldFailure(FoldFailure_CrossUniverseViolation) else FoldVerdict_FoldPassed) }
 }
 module envelope_mapping {
@@ -82,14 +83,15 @@ module uta_hub_integrationRegistry {
   type StreamKey = str
   type SourceId = str
   type CapKey = str
-  type CapVerdict = | CapVerdict_Available | CapVerdict_Unavailable | CapVerdict_Unknown | CapVerdict_Unsupported
+  type DeclaredCap = | DeclaredCap_Available | DeclaredCap_Unsupported
+  type CapVerdict = | CapVerdict_Unavailable | CapVerdict_Unknown | CapVerdict_DeclaredCap(DeclaredCap)
   type WriteGateReq = { cap: CapKey, draft: envelope_mapping::EnvelopeDraft }
   type GateReady = { tags: Set[int] }
   type GateVerdict = | GateVerdict_GateUnavailable | GateVerdict_GateUnknown | GateVerdict_GateUnsupported | GateVerdict_GateReady(GateReady) | GateVerdict_MappingCheck(envelope_mapping::MappingCheck)
-  type Registry = { live: SourceId -> CapKey -> CapVerdict, readSchemas: StreamKey -> hpc_segment::StreamSchema, envelopeRules: SourceId -> CapKey -> envelope_mapping::EnvelopeRule }
+  type Registry = { live: SourceId -> CapKey -> DeclaredCap, readSchemas: StreamKey -> hpc_segment::StreamSchema, envelopeRules: SourceId -> CapKey -> envelope_mapping::EnvelopeRule }
   pure val initial: Registry = { live: Map(), readSchemas: Map(), envelopeRules: Map() }
   type Call =
-    | openSession({ src: SourceId, caps: CapKey -> CapVerdict })
+    | openSession({ src: SourceId, caps: CapKey -> DeclaredCap })
     | closeSession({ src: SourceId })
     | publishReadSchema({ sk: StreamKey, schema: hpc_segment::StreamSchema })
     | queryReadSchema({ sk: StreamKey, result: Vdm::Opt[hpc_segment::StreamSchema] })

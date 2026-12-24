@@ -15,9 +15,9 @@ imports
       projectTags : EnvelopeRule * EnvelopeDraft -> set of nat renamed projectTags
 exports
   types
-    SourceId; CapKey; StreamKey; struct CapVerdict; struct WriteGateReq; struct GateReady; struct GateVerdict
+    SourceId; CapKey; StreamKey; struct DeclaredCap; struct CapVerdict; struct WriteGateReq; struct GateReady; struct GateVerdict
   operations
-    openSession : SourceId * (map CapKey to CapVerdict) ==> ();
+    openSession : SourceId * (map CapKey to DeclaredCap) ==> ();
     closeSession : SourceId ==> ();
     publishReadSchema : StreamKey * StreamSchema ==> ();
     queryReadSchema : StreamKey ==> [StreamSchema];
@@ -29,7 +29,8 @@ types
   SourceId = token;
   CapKey = token;
   StreamKey = token;
-  CapVerdict = <Available> | <Unavailable> | <Unsupported> | <Unknown>;
+  DeclaredCap = <Available> | <Unsupported>;
+  CapVerdict = DeclaredCap | <Unavailable> | <Unknown>;
   WriteGateReq ::
     cap   : CapKey
     draft : EnvelopeDraft;
@@ -38,25 +39,23 @@ types
   GateVerdict = <GateUnavailable> | <GateUnsupported> | <GateUnknown> | GateReady | MappingCheck;
 
 state Registry of
-  live          : map SourceId to (map CapKey to CapVerdict)
+  live          : map SourceId to (map CapKey to DeclaredCap)
   readSchemas   : map StreamKey to StreamSchema
   envelopeRules : map SourceId to (map CapKey to EnvelopeRule)
 inv mk_Registry(lv, -, er) ==
-  (forall s in set dom lv & <Unavailable> not in set rng lv(s)) and
-  (forall s in set dom lv &
-     forall c in set dom lv(s) &
-       lv(s)(c) = <Available> => (s in set dom er and c in set dom er(s)))
+  forall s in set dom lv &
+    forall c in set dom lv(s) &
+      lv(s)(c) = <Available> => (s in set dom er and c in set dom er(s))
 init s == s = mk_Registry({|->}, {|->}, {|->})
 end
 
 operations
   -- REQ-2
-  openSession(src : SourceId, caps : map CapKey to CapVerdict)
+  openSession(src : SourceId, caps : map CapKey to DeclaredCap)
   ext rd envelopeRules
       wr live
-  pre <Unavailable> not in set rng caps and
-      (forall c in set dom caps &
-         caps(c) = <Available> => (src in set dom envelopeRules and c in set dom envelopeRules(src)))
+  pre forall c in set dom caps &
+        caps(c) = <Available> => (src in set dom envelopeRules and c in set dom envelopeRules(src))
   post live = live~ ++ {src |-> caps};
 
   closeSession(src : SourceId)
@@ -93,8 +92,7 @@ operations
   checkWriteGate(src : SourceId, req : WriteGateReq) r : GateVerdict
   ext rd live, envelopeRules
   post (src not in set dom live => r = <GateUnavailable>) and
-       ((src in set dom live and (req.cap not in set dom live(src) or live(src)(req.cap) = <Unknown>)) =>
-         r = <GateUnknown>) and
+       ((src in set dom live and req.cap not in set dom live(src)) => r = <GateUnknown>) and
        ((src in set dom live and req.cap in set dom live(src) and live(src)(req.cap) = <Unsupported>) =>
          r = <GateUnsupported>) and
        ((src in set dom live and req.cap in set dom live(src) and live(src)(req.cap) = <Available>) =>
